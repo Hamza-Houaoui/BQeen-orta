@@ -238,8 +238,14 @@ export default function HistoryScreen() {
     
     items.forEach(item => {
       const price = parseFloat(item.unitPrice || 0).toFixed(2);
-      const total = (item.totalQty * parseFloat(item.unitPrice || 0)).toFixed(2);
-      text += `${EMOJI_DOT} ${item.catalogCode} | ${item.colorName || item.colorCode} | ${price} × ${item.totalQty} pcs = ${total}${nl}`;
+      const gross = item.totalQty * parseFloat(item.unitPrice || 0);
+      const itemDisc = parseFloat(item.discount) || 0;
+      const lineTotal = (item.totalPrice != null ? item.totalPrice : Math.max(0, gross - itemDisc)).toFixed(2);
+      if (itemDisc > 0) {
+        text += `${EMOJI_DOT} ${item.catalogCode} | ${item.colorName || item.colorCode} | ${price} × ${item.totalQty} pcs = ${gross.toFixed(2)} (-${itemDisc.toFixed(2)} disc) = ${lineTotal}${nl}`;
+      } else {
+        text += `${EMOJI_DOT} ${item.catalogCode} | ${item.colorName || item.colorCode} | ${price} × ${item.totalQty} pcs = ${lineTotal}${nl}`;
+      }
     });
     
     text += `--------------------------------------${nl}`;
@@ -262,7 +268,7 @@ export default function HistoryScreen() {
     }
     
     text += `____________________________${nl}`;
-    text += `_Returns and exchanges are only accepted within 2 weeks from the purchase date_${nl}`;
+    text += `_Returns and exchanges are accepted within 2 weeks of the invoice date. Return shipping costs are covered by the customer, except for manufacturing defects._${nl}`;
     return text;
   };
     const text = generateInvoiceText(order);
@@ -425,7 +431,7 @@ export default function HistoryScreen() {
       if (stockLogs.length > 0) await db.stockLog.bulkAdd(stockLogs);
 
       // Treasury: refund the amount actually received from the customer
-      const refundAmount = Math.max(0, Math.min(order.paidAmount || 0, order.totalPrice || 0));
+      const refundAmount = Math.max(0, Math.min(order.paidAmount || 0, (order.totalPrice || 0) - (order.commission || 0)));
       if (refundAmount > 0) {
         await db.transactions.add({
           id: crypto.randomUUID(),
@@ -844,7 +850,7 @@ export default function HistoryScreen() {
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
                 <span className="text-muted" style={{ fontWeight: 600, fontSize: '0.95rem' }}>{returnConfirmModal.type === 'edit' ? 'Paid Amount:' : 'Return Cash:'}</span>
                 <span className="text-bold" style={{ fontSize: returnConfirmModal.type === 'edit' ? '0.9rem' : '1.9rem', color: returnConfirmModal.type === 'edit' ? 'var(--green)' : 'var(--red)', letterSpacing: 0.5 }}>
-                  ${(returnConfirmModal.order.paidAmount || 0).toFixed(2)}
+                  ${Math.max(0, Math.min(returnConfirmModal.order.paidAmount || 0, (returnConfirmModal.order.totalPrice || 0) - (returnConfirmModal.order.commission || 0))).toFixed(2)}
                 </span>
               </div>
 
@@ -857,7 +863,7 @@ export default function HistoryScreen() {
                 ) : (
                   <>
                     <div>📦 <strong>Stock:</strong> All items in this invoice will be restored to inventory stock.</div>
-                    <div>💵 <strong>Treasury:</strong> ${(returnConfirmModal.order.paidAmount || 0).toFixed(2)} will be refunded from Casa.</div>
+                    <div>💵 <strong>Treasury:</strong> ${Math.max(0, Math.min(returnConfirmModal.order.paidAmount || 0, (returnConfirmModal.order.totalPrice || 0) - (returnConfirmModal.order.commission || 0))).toFixed(2)} will be refunded from Casa.</div>
                   </>
                 )}
               </div>

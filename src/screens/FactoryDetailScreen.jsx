@@ -6,6 +6,7 @@ import { ChevronLeft, Building2, Plus, RefreshCw, DollarSign, RotateCcw, CheckCi
 import { v4 as uuidv4 } from 'uuid';
 import db from '../core/db';
 import { onStockChanged } from '../core/telegramPublisher';
+import { triggerAutoTelegramBackup } from '../core/backupService';
 import { toast } from '../components/Toaster';
 import { Logger } from '../core/logger';
 import ErrorBoundary from '../components/ErrorBoundary';
@@ -332,6 +333,8 @@ export default function FactoryDetailScreen() {
       });
       Logger.info('factories', 'saveInvoice', `Factory ${type} saved — queued to Telegram`, { id: inv.id, amount });
       toast.success(`${type.charAt(0).toUpperCase()+type.slice(1)} saved — $${amount.toFixed(2)}`);
+      const typeTitle = type === 'in' ? 'Invoice' : type === 'return' ? 'Return' : 'Payment';
+      triggerAutoTelegramBackup(`${factory?.name || 'Factory'} • ${typeTitle} #${inv.number}`);
       setShowSaveConfirm(false);
       setModal(null); setForm({ number:'', amount:'', receiver:'', note:'' });
       setInvoiceItems([{ catalogCode:'', colorName:'', qty:1, factoryPrice:0, catalogId: null, availableColors: [], sizes: [], sizeQtys: {} }]);
@@ -949,7 +952,9 @@ export default function FactoryDetailScreen() {
                   text: formatFactoryInvoice('balance_confirm', factory, { amount }, [], fin),
                 });
                 
-                toast.success('Balance confirmed'); setModal(null); load();
+                toast.success('Balance confirmed');
+                triggerAutoTelegramBackup(`${factory?.name || 'Factory'} • Balance Confirmed ($${Number(amount).toFixed(2)})`);
+                setModal(null); load();
               }}>Confirm Balance</button>
             </div>
           </div>

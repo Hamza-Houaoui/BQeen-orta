@@ -9,6 +9,9 @@ build/
 .vscode/
 *.apk
 *.aab
+*.tar
+*.keystore
+*.jks
 *.log
 .DS_Store
 *.env

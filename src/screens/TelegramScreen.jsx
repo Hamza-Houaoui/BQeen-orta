@@ -7,6 +7,7 @@ import { getSettings, saveSetting } from '../core/store';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { processTelegramQueue, onStockChanged } from '../core/telegramPublisher';
 import { isWatcherDevice } from '../core/deviceSync';
+import { getChannelLabel, getActionLabel, classifyError } from '../core/errorFormatter';
 
 const STATUS_BADGE = { pending: 'badge-orange', sending: 'badge-blue', done: 'badge-green', failed: 'badge-red' };
 
@@ -83,8 +84,33 @@ export default function TelegramScreen() {
 
   const load = async () => {
     try {
-      const all = await db.telegramQueue.orderBy('createdAt').reverse().toArray();
-      setQueue(all);
+      const [all, cats, mcs, cols] = await Promise.all([
+        db.telegramQueue.orderBy('createdAt').reverse().toArray(),
+        db.catalog.toArray(),
+        db.modelColors.toArray(),
+        db.colors.toArray(),
+      ]);
+      const catMap = Object.fromEntries(cats.map(c => [c.id, c]));
+      const mcMap = Object.fromEntries(mcs.map(m => [m.id, m]));
+      const colMap = Object.fromEntries(cols.map(c => [c.id, c]));
+
+      const enriched = all.map(item => {
+        let modelCode = item.modelCode || '';
+        let colorName = item.colorName || '';
+        if (!modelCode || !colorName) {
+          const mcId = item.modelColorId || item.refId;
+          const mc = mcId ? mcMap[mcId] : null;
+          if (mc) {
+            if (!colorName) colorName = colMap[mc.colorId]?.name || mc.colorName || mc.colorCode || '';
+            if (!modelCode && mc.catalogId) modelCode = catMap[mc.catalogId]?.code || '';
+          } else if (!modelCode && mcId && catMap[mcId]) {
+            modelCode = catMap[mcId].code || '';
+          }
+        }
+        return { ...item, _modelCode: modelCode, _colorName: colorName };
+      });
+
+      setQueue(enriched);
       setStats({
         pending: all.filter(q => q.status === 'pending').length,
         done: all.filter(q => q.status === 'done').length,
@@ -291,14 +317,54 @@ export default function TelegramScreen() {
             <tbody>
               {queue.length === 0 ? (
                 <tr><td colSpan={7} style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)' }}>Queue is empty</td></tr>
-              ) : queue.map(item => (
+              ) : queue.map(item => {
+                const errInfo = item.error ? classifyError(item.rawError || item.error, item.type) : null;
+                const cleanPreview = String(item.text || item.caption || '')
+                  .replace(/<[^>]*>/g, ' ')
+                  .replace(/\s+/g, ' ')
+                  .trim();
+                return (
                 <tr key={item.id}>
                   <td><span className={`badge ${STATUS_BADGE[item.status] || 'badge-gray'}`}>{item.status}</span></td>
-                  <td><span className="badge badge-gray">{item.type}</span></td>
-                  <td className="text-gold text-xs">{item.chatIdKey || item.chatId || '—'}</td>
-                  <td style={{ maxWidth: 280 }}>
-                    <div className="text-ellipsis text-sm">{item.text?.slice(0, 80) || item.caption || '[media]'}</div>
-                    {item.error && <div className="text-xs text-red" style={{ marginTop: 2 }}>{item.error}</div>}
+                  <td><span className="badge badge-gray">{getActionLabel(item.type)}</span></td>
+                  <td className="text-gold text-xs" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+                    {getChannelLabel(item.chatIdKey, item.chatId)}
+                  </td>
+                  <td style={{ maxWidth: 360 }}>
+                    {(item._modelCode || item._colorName) && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3, flexWrap: 'wrap' }}>
+                        {item._modelCode && (
+                          <span className="badge" style={{ background: 'rgba(212,175,55,0.15)', color: 'var(--gold)', border: '1px solid rgba(212,175,55,0.35)', fontSize: '0.72rem', fontWeight: 700 }}>
+                            Model {item._modelCode}
+                          </span>
+                        )}
+                        {item._colorName && (
+                          <span className="badge badge-gray" style={{ fontSize: '0.72rem', fontWeight: 600 }}>
+                            {item._colorName}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {cleanPreview && (
+                      <div className="text-ellipsis text-sm" style={{ color: 'var(--text-sec)' }}>
+                        {cleanPreview.slice(0, 90)}
+                      </div>
+                    )}
+                    {!cleanPreview && !(item._modelCode || item._colorName) && (
+                      <div className="text-sm text-muted">[media]</div>
+                    )}
+                    {errInfo && (
+                      <div style={{
+                        marginTop: 5, padding: '6px 8px', borderRadius: 6,
+                        background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)',
+                        fontSize: '0.76rem', lineHeight: 1.35, color: '#fca5a5',
+                      }}>
+                        <div style={{ fontWeight: 700, color: 'var(--red)', marginBottom: 2 }}>
+                          {errInfo.icon ? `${errInfo.icon} ` : ''}{errInfo.category}
+                        </div>
+                        <div>{errInfo.reason}</div>
+                      </div>
+                    )}
                   </td>
                   <td>
                     {item.priority === 1 ? <span className="badge badge-red"><ArrowUp size={10}/>High</span> :
@@ -308,7 +374,8 @@ export default function TelegramScreen() {
                   <td className="text-xs text-muted">{formatTime(item.createdAt)}</td>
                   <td className="text-center">{item.attemptCount || 0}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

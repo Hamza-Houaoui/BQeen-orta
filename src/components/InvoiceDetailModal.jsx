@@ -164,7 +164,7 @@ export default function InvoiceDetailModal({ order, onClose, onRefresh }) {
         }
         if (stockLogs.length > 0) await db.stockLog.bulkAdd(stockLogs);
 
-        refundAmount = Math.max(0, Math.min(order.paidAmount || 0, order.totalPrice || 0));
+        refundAmount = Math.max(0, Math.min(order.paidAmount || 0, (order.totalPrice || 0) - (order.commission || 0)));
         if (refundAmount > 0) {
           await db.transactions.add({
             id: crypto.randomUUID(), date: now, type: 'out', amount: refundAmount, category: 'Customer Return',
@@ -245,7 +245,7 @@ export default function InvoiceDetailModal({ order, onClose, onRefresh }) {
       await db.transaction('rw', [db.orders, db.transactions, db.customers], async () => {
 
         await db.orders.update(order.id, {
-          paidAmount: total,
+          paidAmount: newPaid,
           type: 'paid',
           status: 'paid',
           commission: (order.commission || 0) + (commissionVal > 0 ? commissionVal : 0)
@@ -407,8 +407,20 @@ export default function InvoiceDetailModal({ order, onClose, onRefresh }) {
                       </td>
                       <td>
                         <span style={{ color: 'var(--text-muted)' }}>{totalQty} &times;</span>&nbsp;&nbsp;&nbsp;${(item.unitPrice || 0).toFixed(2)}
+                        {(parseFloat(item.discount) || 0) > 0 && (
+                          <div style={{ fontSize: '0.78rem', color: 'var(--red)', fontWeight: 600, marginTop: 2 }}>
+                            -${(parseFloat(item.discount) || 0).toFixed(2)} disc
+                          </div>
+                        )}
                       </td>
-                      <td className="text-bold" style={{ fontSize: '1.15rem', color: item.hex || 'var(--gold)' }}>${(item.totalPrice || 0).toFixed(2)}</td>
+                      <td className="text-bold" style={{ fontSize: '1.15rem', color: item.hex || 'var(--gold)' }}>
+                        {(parseFloat(item.discount) || 0) > 0 && (
+                          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', textDecoration: 'line-through', fontWeight: 400 }}>
+                            ${(totalQty * (item.unitPrice || 0)).toFixed(2)}
+                          </div>
+                        )}
+                        ${(item.totalPrice || 0).toFixed(2)}
+                      </td>
                     </tr>
                   );
                 })}
@@ -498,12 +510,12 @@ export default function InvoiceDetailModal({ order, onClose, onRefresh }) {
               </div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
                 <span className="text-muted" style={{ fontWeight: 600, fontSize: '0.95rem' }}>Return Cash:</span>
-                <span className="text-bold" style={{ fontSize: '1.9rem', color: 'var(--red)', letterSpacing: 0.5 }}>${(order.paidAmount || 0).toFixed(2)}</span>
+                <span className="text-bold" style={{ fontSize: '1.9rem', color: 'var(--red)', letterSpacing: 0.5 }}>${Math.max(0, Math.min(order.paidAmount || 0, (order.totalPrice || 0) - (order.commission || 0))).toFixed(2)}</span>
               </div>
 
               <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, fontSize: '0.82rem', color: 'var(--text-sec)', display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <div>📦 <strong>Stock:</strong> All items in this invoice will be restored to stock inventory.</div>
-                <div>💵 <strong>Treasury:</strong> ${(order.paidAmount || 0).toFixed(2)} will be refunded from Casa.</div>
+                <div>💵 <strong>Treasury:</strong> ${Math.max(0, Math.min(order.paidAmount || 0, (order.totalPrice || 0) - (order.commission || 0))).toFixed(2)} will be refunded from Casa.</div>
               </div>
             </div>
 

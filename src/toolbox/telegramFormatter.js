@@ -9,9 +9,18 @@ export const formatOrderMessage = (order) => {
   msg += `📅 ${new Date(order.date).toLocaleDateString('en-GB')} ${new Date(order.date).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}\n\n`;
   (order.items || []).forEach(item => {
     const totalQty = (item.sizes||[]).reduce((s,x) => s + x.qty, 0);
-    msg += `▫️ ${item.catalogCode} | ${item.colorName} × ${totalQty} pcs = ${item.totalPrice}\n`;
+    const itemDisc = parseFloat(item.discount) || 0;
+    if (itemDisc > 0) {
+      const gross = totalQty * (parseFloat(item.unitPrice) || 0);
+      msg += `▫️ ${item.catalogCode} | ${item.colorName} × ${totalQty} pcs (${gross} - ${itemDisc} disc) = ${item.totalPrice}\n`;
+    } else {
+      msg += `▫️ ${item.catalogCode} | ${item.colorName} × ${totalQty} pcs = ${item.totalPrice}\n`;
+    }
   });
-  if (order.discount > 0) msg += `\n🏷 Discount: ${order.discount}\n`;
+  const totalModels = (order.items || []).length;
+  const totalPieces = (order.items || []).reduce((s, it) => s + ((it.sizes || []).reduce((q, x) => q + (x.qty || 0), 0) || (it.totalQty || 0)), 0);
+  msg += `\n📦 Models: ${totalModels} | Pieces: ${totalPieces} pcs\n`;
+  if (order.discount > 0) msg += `🏷 Discount: ${order.discount}\n`;
   msg += `--------------------------------------\n`;
   msg += `💰 Total: <b>${order.totalPrice}</b>\n`;
   msg += `____________________________\n`;
@@ -96,8 +105,17 @@ export const formatReturnMessage = (order) => {
   msg += `📅 ${new Date(order.date).toLocaleDateString('en-GB')} ${new Date(order.date).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}\n\n`;
   (order.items || []).forEach(item => {
     const totalQty = (item.sizes||[]).reduce((s,x) => s + x.qty, 0);
-    msg += `▫️ ${item.catalogCode} | ${item.colorName} × ${totalQty} pcs = ${item.totalPrice}\n`;
+    const itemDisc = parseFloat(item.discount) || 0;
+    if (itemDisc > 0) {
+      const gross = totalQty * (parseFloat(item.unitPrice) || 0);
+      msg += `▫️ ${item.catalogCode} | ${item.colorName} × ${totalQty} pcs (${gross} - ${itemDisc} disc) = ${item.totalPrice}\n`;
+    } else {
+      msg += `▫️ ${item.catalogCode} | ${item.colorName} × ${totalQty} pcs = ${item.totalPrice}\n`;
+    }
   });
+  const totalModels = (order.items || []).length;
+  const totalPieces = (order.items || []).reduce((s, it) => s + ((it.sizes || []).reduce((q, x) => q + (x.qty || 0), 0) || (it.totalQty || 0)), 0);
+  msg += `\n📦 Models: ${totalModels} | Pieces: ${totalPieces} pcs\n`;
   msg += `--------------------------------------\n`;
   msg += `💰 Total: ${order.totalPrice} $\n`;
   msg += `____________________________\n`;
@@ -269,6 +287,9 @@ export const formatDepositPaidMessage = (order) => {
     const total = (item.totalQty * parseFloat(item.unitPrice || 0)).toFixed(2);
     msg += `▫️ ${item.catalogCode} | ${item.colorName || item.colorCode} × ${item.totalQty} pcs = ${total}\n`;
   });
+  const totalModels = (order.items || []).length;
+  const totalPieces = (order.items || []).reduce((s, it) => s + ((it.sizes || []).reduce((q, x) => q + (x.qty || 0), 0) || (it.totalQty || 0)), 0);
+  msg += `\n📦 Models: ${totalModels} | Pieces: ${totalPieces} pcs\n`;
   msg += `--------------------------------------\n`;
   msg += `💰 Total: <b>${finalTotal.toFixed(2)}</b>\n`;
   msg += `____________________________\n`;

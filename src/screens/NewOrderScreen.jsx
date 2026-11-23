@@ -115,6 +115,7 @@ export default function NewOrderScreen() {
   const [selectedColor, setSelectedColor] = useState(null);
   const [sizeQtys, setSizeQtys] = useState({});
   const [seriesInfo, setSeriesInfo] = useState(null);
+  const [priceMode, setPriceMode] = useState('retail'); // 'retail' | 'wholesale' (for broken series)
 
   // Invoice items
   const [items, setItems] = useState([]);
@@ -158,12 +159,18 @@ export default function NewOrderScreen() {
     
     items.forEach(item => {
       const price = parseFloat(item.unitPrice || 0).toFixed(2);
-      const total = (item.totalQty * parseFloat(item.unitPrice || 0)).toFixed(2);
-      text += `${EMOJI_DOT} ${item.catalogCode} | ${item.colorName || item.colorCode} | ${price} × ${item.totalQty} pcs = ${total}${nl}`;
+      const gross = item.totalQty * parseFloat(item.unitPrice || 0);
+      const itemDisc = parseFloat(item.discount) || 0;
+      const lineTotal = (item.totalPrice != null ? item.totalPrice : Math.max(0, gross - itemDisc)).toFixed(2);
+      if (itemDisc > 0) {
+        text += `${EMOJI_DOT} ${item.catalogCode} | ${item.colorName || item.colorCode} | ${price} × ${item.totalQty} pcs = ${gross.toFixed(2)} (-${itemDisc.toFixed(2)} disc) = ${lineTotal}${nl}`;
+      } else {
+        text += `${EMOJI_DOT} ${item.catalogCode} | ${item.colorName || item.colorCode} | ${price} × ${item.totalQty} pcs = ${lineTotal}${nl}`;
+      }
     });
     
     text += `--------------------------------------${nl}`;
-    const subtotal = items.reduce((s, i) => s + (i.totalQty * (i.unitPrice || 0)), 0);
+    const subtotal = items.reduce((s, i) => s + (i.totalPrice != null ? i.totalPrice : (i.totalQty * (i.unitPrice || 0))), 0);
     const finalTotal = subtotal - (parseFloat(discount) || 0);
     
     if (parseFloat(discount) > 0) {
@@ -183,7 +190,7 @@ export default function NewOrderScreen() {
     }
     
     text += `____________________________${nl}`;
-    text += `_Returns and exchanges are only accepted within 2 weeks from the purchase date_${nl}`;
+    text += `_Returns and exchanges are accepted within 2 weeks of the invoice date. Return shipping costs are covered by the customer, except for manufacturing defects._${nl}`;
     return text;
   };
 
@@ -578,6 +585,7 @@ export default function NewOrderScreen() {
 
   const selectColor = (mc) => {
     setSelectedColor(mc);
+    setPriceMode('retail');
     const qtys = {};
     (mc.stock || []).forEach(s => { qtys[s.size] = 1; });
     setSizeQtys(qtys);
@@ -618,8 +626,9 @@ export default function NewOrderScreen() {
     return 'broken';
   };
 
-  const getUnitPrice = (model, seriesType) => {
+  const getUnitPrice = (model, seriesType, brokenMode = 'retail') => {
     if (seriesType === 'complete') return model.wholesalePrice || 0;
+    if (brokenMode === 'wholesale') return model.wholesalePrice || 0;
     return model.retailPrice || model.wholesalePrice || 0;
   };
 
@@ -630,6 +639,7 @@ export default function NewOrderScreen() {
     setAvailableColors([]);
     setSelectedColor(null);
     setSizeQtys({});
+    setPriceMode('retail');
     setStockWarningModal(null);
     modelInputRef.current?.focus();
   };
@@ -650,7 +660,7 @@ export default function NewOrderScreen() {
     });
 
     const seriesType = computeSeriesType(sizeQtys, seriesInfo);
-    const unitPrice = getUnitPrice(modelResult, seriesType);
+    const unitPrice = getUnitPrice(modelResult, seriesType, priceMode);
     const sizes = Object.entries(sizeQtys)
       .filter(([, q]) => parseInt(q) > 0)
       .map(([size, qty]) => ({ size, qty: parseInt(qty) }));
@@ -667,6 +677,7 @@ export default function NewOrderScreen() {
       totalQty,
       unitPrice,
       factoryPrice: parseFloat(modelResult.factoryPrice) || 0,
+      discount: 0,
       totalPrice: totalQty * unitPrice,
       seriesType,
     };
@@ -686,6 +697,20 @@ export default function NewOrderScreen() {
   };
 
   const removeItem = (id) => setItems(prev => prev.filter(i => i.id !== id));
+
+  const updateItemDiscount = (id, rawVal) => {
+    setItems(prev => prev.map(i => {
+      if (i.id !== id) return i;
+      const gross = i.totalQty * (parseFloat(i.unitPrice) || 0);
+      const disc = Math.max(0, parseFloat(rawVal) || 0);
+      return {
+        ...i,
+        discountInput: rawVal,
+        discount: disc,
+        totalPrice: Math.max(0, gross - disc),
+      };
+    }));
+  };
 
   // ── Totals ───────────────────────────────────────────────
   const subtotal = items.reduce((s, i) => s + i.totalPrice, 0);
@@ -750,7 +775,7 @@ export default function NewOrderScreen() {
             }
           }
           // Refund treasury
-          const refundAmt = Math.max(0, Math.min(original.paidAmount || 0, original.totalPrice || 0));
+          const refundAmt = Math.max(0, Math.min(original.paidAmount || 0, (original.totalPrice || 0) - (original.commission || 0)));
           if (refundAmt > 0) {
             await db.transactions.add({
               id: uuidv4(), date: now, type: 'out', amount: refundAmt,
@@ -1262,13 +1287,51 @@ export default function NewOrderScreen() {
                       {/* Series info */}
                       {(() => {
                         const sType = computeSeriesType(sizeQtys, seriesInfo);
-                        const price = getUnitPrice(modelResult, sType);
+                        const price = getUnitPrice(modelResult, sType, priceMode);
                         const totalQty = Object.values(sizeQtys).reduce((s, v) => s + (parseInt(v) || 0), 0);
                         return (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '12px 16px', background: 'rgba(0,0,0,0.3)', borderRadius: 12 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 12, padding: '12px 16px', background: 'rgba(0,0,0,0.3)', borderRadius: 12 }}>
                             <span className={`badge ${sType === 'complete' ? 'badge-green' : 'badge-orange'}`} style={{ fontSize: '0.8rem', padding: '4px 8px' }}>
                               {sType === 'complete' ? '✓ Complete Series' : '~ Broken'}
                             </span>
+                            {sType === 'broken' && (
+                              <div style={{ display: 'inline-flex', borderRadius: 8, overflow: 'hidden', border: '1px solid var(--border-gold)', background: 'rgba(0,0,0,0.4)' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => setPriceMode('retail')}
+                                  style={{
+                                    padding: '5px 10px',
+                                    fontSize: '0.78rem',
+                                    fontWeight: 700,
+                                    border: 'none',
+                                    cursor: 'pointer',
+                                    fontFamily: 'inherit',
+                                    background: priceMode === 'retail' ? 'var(--orange)' : 'transparent',
+                                    color: priceMode === 'retail' ? '#000' : 'var(--text-sec)',
+                                    transition: 'all 0.15s',
+                                  }}
+                                >
+                                  Retail ${modelResult.retailPrice || modelResult.wholesalePrice || 0}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPriceMode('wholesale')}
+                                  style={{
+                                    padding: '5px 10px',
+                                    fontSize: '0.78rem',
+                                    fontWeight: 700,
+                                    border: 'none',
+                                    cursor: 'pointer',
+                                    fontFamily: 'inherit',
+                                    background: priceMode === 'wholesale' ? 'var(--gold)' : 'transparent',
+                                    color: priceMode === 'wholesale' ? '#000' : 'var(--text-sec)',
+                                    transition: 'all 0.15s',
+                                  }}
+                                >
+                                  Wholesale ${modelResult.wholesalePrice || 0}
+                                </button>
+                              </div>
+                            )}
                             <span className="text-muted" style={{ fontSize: '0.95rem' }}>Price: <strong className="text-gold">${price}</strong></span>
                             <span className="text-muted" style={{ fontSize: '0.95rem' }}>Qty: <strong>{totalQty}</strong></span>
                             <span className="text-muted" style={{ fontSize: '0.95rem' }}>Total: <strong className="text-gold">${(totalQty * price).toFixed(2)}</strong></span>
@@ -1289,7 +1352,7 @@ export default function NewOrderScreen() {
               <div className="table-wrap">
                 <table>
                   <thead>
-                    <tr><th>Model</th><th style={{ width: 28, padding: 0 }}></th><th>Color</th><th>Sizes</th><th>Type</th><th>Price</th><th>Total</th><th></th></tr>
+                    <tr><th>Model</th><th style={{ width: 28, padding: 0 }}></th><th>Color</th><th>Sizes</th><th>Type</th><th>Price</th><th>Discount</th><th>Total</th><th></th></tr>
                   </thead>
                   <tbody>
                     {items.map(item => {
@@ -1297,6 +1360,8 @@ export default function NewOrderScreen() {
                       const unitProfit = item.unitPrice - fPrice;
                       const fTotal = item.totalQty * fPrice;
                       const itemProfit = item.totalPrice - fTotal;
+                      const grossTotal = item.totalQty * (parseFloat(item.unitPrice) || 0);
+                      const itemDisc = parseFloat(item.discount) || 0;
                       return (
                       <tr key={item.id}>
                         <td style={{ padding: '8px' }}>
@@ -1366,6 +1431,29 @@ export default function NewOrderScreen() {
                           )}
                         </td>
                         <td>
+                          <input
+                            type="number"
+                            min="0"
+                            placeholder="0"
+                            value={item.discountInput !== undefined ? item.discountInput : (item.discount ? String(item.discount) : '')}
+                            onChange={e => updateItemDiscount(item.id, e.target.value)}
+                            style={{
+                              width: 68,
+                              textAlign: 'center',
+                              padding: '5px 6px',
+                              fontSize: '0.9rem',
+                              fontWeight: 700,
+                              color: itemDisc > 0 ? 'var(--red)' : 'var(--text-muted)',
+                              borderColor: itemDisc > 0 ? 'rgba(239, 68, 68, 0.5)' : undefined,
+                            }}
+                          />
+                        </td>
+                        <td>
+                          {itemDisc > 0 && (
+                            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', textDecoration: 'line-through', lineHeight: 1.1 }}>
+                              ${grossTotal.toFixed(2)}
+                            </div>
+                          )}
                           <div className="text-gold text-bold" style={{ fontSize: '1.1rem' }}>${item.totalPrice.toFixed(2)}</div>
                           {showFactoryInfo && (
                             <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 2, fontSize: '0.82rem', lineHeight: 1.2 }}>
@@ -1407,22 +1495,27 @@ export default function NewOrderScreen() {
                             'var(--glass-gold)',
                 transition: 'background 0.3s ease'
               }}>
-                <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--gold)', marginBottom: 12, letterSpacing: 1 }}>
-                  INVOICE SUMMARY
+                <div className="flex-between" style={{ marginBottom: 12, padding: '0 2px' }}>
+                  <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--gold)', letterSpacing: 1 }}>
+                    INVOICE SUMMARY
+                  </span>
+                  <span style={{ fontSize: '0.85rem', color: 'var(--text-sec)' }}>
+                    Models: <strong style={{ color: 'var(--text)' }}>{items.length}</strong> &nbsp;|&nbsp; Pieces: <strong style={{ color: 'var(--gold)' }}>{items.reduce((s, x) => s + (x.totalQty || 0), 0)} pcs</strong>
+                  </span>
                 </div>
 
                 {/* Live Total Invoice Box above PAID / DEPOSIT / NO PAID buttons */}
                 <div className="flex-between" style={{
                   marginBottom: 14,
-                  padding: '12px 14px',
+                  padding: '14px 16px',
                   borderRadius: 10,
-                  background: 'rgba(0, 0, 0, 0.35)',
-                  border: `1px solid ${finalOrderType === 'paid' ? 'var(--green)' : finalOrderType === 'preforma' ? 'var(--text-muted)' : 'var(--border-gold)'}`
+                  background: 'rgba(0, 0, 0, 0.4)',
+                  border: '1px solid var(--border-gold)'
                 }}>
-                  <span style={{ fontWeight: 700, fontSize: '0.95rem', letterSpacing: 0.5, color: finalOrderType === 'paid' ? 'var(--green)' : finalOrderType === 'preforma' ? 'var(--text-muted)' : 'var(--gold)' }}>
+                  <span style={{ fontWeight: 800, fontSize: '1.1rem', letterSpacing: 0.8, color: 'var(--gold)' }}>
                     TOTAL
                   </span>
-                  <span style={{ fontSize: '1.6rem', fontWeight: 800, color: finalOrderType === 'paid' ? 'var(--green)' : finalOrderType === 'preforma' ? 'var(--text-muted)' : 'var(--gold)' }}>
+                  <span style={{ fontSize: '2.1rem', fontWeight: 800, color: 'var(--gold)', lineHeight: 1 }}>
                     ${total.toFixed(2)}
                   </span>
                 </div>
@@ -1508,9 +1601,9 @@ export default function NewOrderScreen() {
                   }}>
 
                   {/* Subtotal */}
-                  <div className="flex-between" style={{ marginBottom: 8 }}>
-                    <span style={{ fontSize: '0.85rem', color: finalOrderType === 'paid' ? 'var(--green)' : finalOrderType === 'preforma' ? 'var(--text-muted)' : 'var(--gold)' }}>Subtotal</span>
-                    <span style={{ fontWeight: 700, color: finalOrderType === 'paid' ? 'var(--green)' : finalOrderType === 'preforma' ? 'var(--text-muted)' : 'var(--gold)' }}>${subtotal.toFixed(2)}</span>
+                  <div className="flex-between" style={{ marginBottom: 10 }}>
+                    <span style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--gold)' }}>Subtotal</span>
+                    <span style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--gold)' }}>${subtotal.toFixed(2)}</span>
                   </div>
 
                   {/* Discount */}

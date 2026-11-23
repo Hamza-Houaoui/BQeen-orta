@@ -2,7 +2,41 @@ import { isWatcherDevice } from './deviceSync';
 import db from './db';
 import { getSettings } from './store';
 import { Logger } from './logger';
-import { buildSalesCaption,  buildWholesaleCaption, buildRetailCaption, buildLiveStockCaption  } from '../toolbox/telegramFormatter';
+import { buildSalesCaption,  buildWholesaleCaption, buildRetailCaption, buildLiveStockCaption, escapeHtml } from '../toolbox/telegramFormatter';
+import { formatTelegramError, formatQueueErrorLine } from './errorFormatter';
+
+/**
+ * Resolve model code & color name for any Telegram queue item (even old items
+ * or delete actions that only carry refId / modelColorId).
+ */
+async function resolveItemContext(item) {
+  let modelCode = item?.modelCode || '';
+  let colorName = item?.colorName || '';
+  if (modelCode && colorName) return { modelCode, colorName };
+
+  try {
+    const mcId = item?.modelColorId || item?.refId;
+    if (mcId) {
+      const mc = await db.modelColors.get(mcId);
+      if (mc) {
+        if (!colorName) {
+          const col = mc.colorId ? await db.colors.get(mc.colorId) : null;
+          colorName = col?.name || mc.colorName || mc.colorCode || '';
+        }
+        if (!modelCode && mc.catalogId) {
+          const cat = await db.catalog.get(mc.catalogId);
+          if (cat) modelCode = cat.code || '';
+        }
+      } else if (!modelCode) {
+        // refId might be a catalogId (e.g. liveStockChatId)
+        const cat = await db.catalog.get(mcId);
+        if (cat) modelCode = cat.code || '';
+      }
+    }
+  } catch (e) { /* non-fatal lookup */ }
+
+  return { modelCode, colorName };
+}
 
 
 // ============================================================
@@ -251,7 +285,8 @@ async function queueDeleteForRecord(record) {
     ? record.messageIds
     : [record.messageId];
 
-  for (const mid of ids) {
+  for (let idx = 0; idx < ids.length; idx++) {
+    const mid = ids[idx];
     if (!mid) continue;
     await db.telegramQueue.add({
       chatIdKey: record.channel,
@@ -259,6 +294,8 @@ async function queueDeleteForRecord(record) {
       messageId: mid,
       status: 'pending',
       refId: record.refId,
+      originalType: record.type || 'photo',
+      isCaptionHolder: idx === 0,
       createdAt: Date.now(),
       attemptCount: 0,
     });
@@ -294,28 +331,53 @@ export async function onStockChanged(modelId) {
     // Find where this color is currently published
     const publishedRecords = await db.telegramMessages.where('refId').equals(color.id).toArray();
 
-    // ★ Stock = 0 → delete from all sale channels (nothing to sell)
-    if (totalStock === 0) {
+    // ★ Stock <= 0 → delete from all sale channels (nothing to sell)
+    if (totalStock <= 0) {
       for (const record of publishedRecords) {
         if (record.channel === 'liveStockChatId') continue;
         await queueDeleteForRecord(record);
-        Logger.debug('telegram', 'onStockChanged', `Stock=0: queued delete for color ${color.id} from ${record.channel}`);
+        Logger.debug('telegram', 'onStockChanged', `Stock<=0: queued delete for color ${color.id} from ${record.channel}`);
       }
       continue;
     }
 
-    // ── Delete from channels no longer targeted ──────────────
+    // ── Delete from channels no longer targeted / Edit Retail in place ──
     for (const record of publishedRecords) {
       if (record.channel === 'liveStockChatId') continue; // Live stock handled separately
 
       if (!targetChannels.includes(record.channel)) {
-        // No longer targeted → delete
+        // No longer targeted → delete (or mark SOLD OUT if >48h)
         await queueDeleteForRecord(record);
         Logger.debug('telegram', 'onStockChanged', `Queued delete for color ${color.id} from ${record.channel}`);
       } else if (record.channel === 'retailChatId') {
-        // ★ Retail: ALWAYS delete old to re-publish with updated sizes
-        await queueDeleteForRecord(record);
-        Logger.debug('telegram', 'onStockChanged', `Queued retail refresh-delete for color ${color.id}`);
+        // ★ Retail: EDIT existing post in place with updated broken sizes (no delete+repost!)
+        const retailCaption = buildRetailCaption(model, color, brokenSizes);
+        const editType = (record.type === 'text') ? 'edit_text' : 'edit_caption';
+        const allPendingRetail = await db.telegramQueue.where('status').anyOf('pending', 'sending').toArray();
+        const existingRetailEdit = allPendingRetail.find(i =>
+          i.chatIdKey === 'retailChatId' && i.refId === color.id && (i.type === 'edit_caption' || i.type === 'edit_text')
+        );
+        const editItem = {
+          priority: 2,
+          type: editType,
+          status: 'pending',
+          createdAt: Date.now(),
+          attemptCount: 0,
+          chatIdKey: 'retailChatId',
+          text: retailCaption,
+          refId: color.id,
+          modelColorId: color.id,
+          modelCode: model.code || '',
+          colorName: color.colorName || color.colorCode || '',
+          messageId: record.messageId,
+        };
+        if (existingRetailEdit) {
+          Object.assign(existingRetailEdit, editItem, { id: existingRetailEdit.id });
+          await db.telegramQueue.put(existingRetailEdit);
+        } else {
+          await db.telegramQueue.add(editItem);
+        }
+        Logger.debug('telegram', 'onStockChanged', `Queued retail in-place edit for color ${color.id}`);
       }
     }
 
@@ -571,9 +633,18 @@ export async function processTelegramQueue() {
         
         const chatId = settings[item.chatIdKey] || item.chatId;
         if (!chatId) { 
+          const rawErr = `No chat ID configured for ${item.chatIdKey}`;
+          const ctx = await resolveItemContext(item);
           item.status = 'failed';
-          item.error = `No chat ID configured for ${item.chatIdKey}`;
+          item.modelCode = ctx.modelCode || item.modelCode;
+          item.colorName = ctx.colorName || item.colorName;
+          item.rawError = rawErr;
+          item.error = formatQueueErrorLine(rawErr, item.type);
           await db.telegramQueue.put(item);
+          Logger.error('telegram', 'processQueue', formatTelegramError({
+            chatIdKey: item.chatIdKey, chatId: item.chatId, type: item.type,
+            modelCode: ctx.modelCode, colorName: ctx.colorName, rawError: rawErr
+          }));
           continue; 
         }
 
@@ -811,12 +882,19 @@ export async function processTelegramQueue() {
             }
             Logger.warn('telegram', 'processQueue', `[Item ${item.id}] Media group rejected: ${data.description}`);
             item.attemptCount = (item.attemptCount || 0) + 1;
+            const ctx = await resolveItemContext(item);
+            item.modelCode = ctx.modelCode || item.modelCode;
+            item.colorName = ctx.colorName || item.colorName;
+            item.rawError = data.description;
+            item.error = formatQueueErrorLine(data.description, item.type);
             if (item.attemptCount > 3 || data.description.includes('chat not found')) {
               item.status = 'failed';
-              item.error = data.description;
+              Logger.error('telegram', 'processQueue', formatTelegramError({
+                chatIdKey: item.chatIdKey, chatId: item.chatId, type: item.type,
+                modelCode: ctx.modelCode, colorName: ctx.colorName, rawError: data.description
+              }));
             } else {
               item.status = 'pending';
-              item.error = data.description;
             }
             await db.telegramQueue.put(item);
           }
@@ -898,15 +976,78 @@ export async function processTelegramQueue() {
              item.status = 'done';
              item.sentAt = Date.now();
              await db.telegramQueue.put(item);
+          } else if (
+            item.type === 'delete' &&
+            data.description?.includes("message can't be deleted") &&
+            ['wholesaleChatId', 'retailChatId', 'salesChatId'].includes(item.chatIdKey)
+          ) {
+             // Telegram 48h bot delete limit: mark the post as SOLD OUT — FINISH instead!
+             const ctx = await resolveItemContext(item);
+             item.modelCode = ctx.modelCode || item.modelCode;
+             item.colorName = ctx.colorName || item.colorName;
+
+             if (item.isCaptionHolder === false) {
+               // Secondary photo in a >48h album (no caption; photo #1 gets the SOLD OUT text)
+               item.status = 'done';
+               item.sentAt = Date.now();
+               item.error = null;
+               await db.telegramQueue.put(item);
+               Logger.info('telegram', 'processQueue', `[Item ${item.id}] Skipped >48h album photo (SOLD OUT handled on first photo).`);
+             } else {
+               const soldOutHtml = ctx.modelCode
+                 ? `<b>🔴 SOLD OUT — FINISH 🔴</b>\n<blockquote>${escapeHtml(ctx.modelCode)}</blockquote>`
+                 : `<b>🔴 SOLD OUT — FINISH 🔴</b>`;
+               const tryEdit = async (endpoint, fieldName) => {
+                 const r = await fetchWithTimeout(`https://api.telegram.org/bot${settings.botToken}/${endpoint}`, {
+                   method: 'POST',
+                   headers: { 'Content-Type': 'application/json' },
+                   body: JSON.stringify({
+                     chat_id: chatId,
+                     message_id: item.messageId,
+                     [fieldName]: soldOutHtml,
+                     parse_mode: 'HTML',
+                   }),
+                 });
+                 return r.json();
+               };
+
+               const preferText = item.originalType === 'text';
+               let editRes = await tryEdit(
+                 preferText ? 'editMessageText' : 'editMessageCaption',
+                 preferText ? 'text' : 'caption'
+               );
+               if (!editRes.ok && !editRes.description?.includes('message is not modified')) {
+                 editRes = await tryEdit(
+                   preferText ? 'editMessageCaption' : 'editMessageText',
+                   preferText ? 'caption' : 'text'
+                 );
+               }
+
+               item.status = 'done';
+               item.sentAt = Date.now();
+               item.error = null;
+               if (editRes.ok || editRes.description?.includes('message is not modified')) {
+                 item.text = `🔴 SOLD OUT — FINISH 🔴 (${ctx.modelCode || 'post > 48h'})`;
+                 Logger.info('telegram', 'processQueue', `[Item ${item.id}] Post >48h marked as SOLD OUT — FINISH.`);
+               } else {
+                 Logger.warn('telegram', 'processQueue', `[Item ${item.id}] >48h fallback edit skipped: ${editRes.description}`);
+               }
+               await db.telegramQueue.put(item);
+             }
           } else if ((item.type === 'edit_caption' || item.type === 'edit_text') && data.description?.includes('message to edit not found')) {
              item.status = 'done';
              item.sentAt = Date.now();
              await db.telegramQueue.put(item);
              await db.telegramMessages.where('messageId').equals(item.messageId).delete();
              
-             // If this was a live stock edit, trigger onStockChanged again to recreate it!
+             // Recreate message if it was manually deleted from Telegram
              if (item.chatIdKey === 'liveStockChatId' && item.refId) {
                 setTimeout(() => onStockChanged(item.refId).catch(() => {}), 1000);
+             } else if (item.chatIdKey === 'retailChatId' && item.refId) {
+                const mc = await db.modelColors.get(item.refId);
+                if (mc?.catalogId) {
+                  setTimeout(() => onStockChanged(mc.catalogId).catch(() => {}), 1000);
+                }
              }
           } else if ((item.type === 'edit_caption' || item.type === 'edit_text') && data.description?.includes('message is not modified')) {
              item.status = 'done';
@@ -935,28 +1076,43 @@ export async function processTelegramQueue() {
              }
              Logger.warn('telegram', 'processQueue', `[Item ${item.id}] Telegram API rejected request: ${data.description}`);
              item.attemptCount = (item.attemptCount || 0) + 1;
+             const ctx = await resolveItemContext(item);
+             item.modelCode = ctx.modelCode || item.modelCode;
+             item.colorName = ctx.colorName || item.colorName;
+             item.rawError = data.description;
+             item.error = formatQueueErrorLine(data.description, item.type);
              if (item.attemptCount > 3 || data.description.includes('chat not found')) {
-               Logger.error('telegram', 'processQueue', `[Item ${item.id}] Abandoned after ${item.attemptCount} attempts or fatal error: ${data.description}`);
+               Logger.error('telegram', 'processQueue', formatTelegramError({
+                 chatIdKey: item.chatIdKey, chatId: item.chatId, type: item.type,
+                 modelCode: ctx.modelCode, colorName: ctx.colorName, rawError: data.description
+               }));
                item.status = 'failed';
-               item.error = data.description;
              } else {
                Logger.debug('telegram', 'processQueue', `[Item ${item.id}] Will retry. Attempt: ${item.attemptCount}`);
                item.status = 'pending'; // retry
-               item.error = data.description;
              }
              await db.telegramQueue.put(item);
           }
         }
       } catch(e) {
-        Logger.error('telegram', 'processQueue', `[Item ${item?.id}] Exception caught during processing: ${e.message}`, { e });
+        const ctx = await resolveItemContext(item);
+        const rawErr = e?.message || String(e);
         try {
            item.attemptCount = (item.attemptCount || 0) + 1;
+           item.modelCode = ctx.modelCode || item.modelCode;
+           item.colorName = ctx.colorName || item.colorName;
+           item.rawError = rawErr;
+           item.error = formatQueueErrorLine(rawErr, item.type);
            if (item.attemptCount > 3) {
              item.status = 'failed';
+             Logger.error('telegram', 'processQueue', formatTelegramError({
+               chatIdKey: item.chatIdKey, chatId: item.chatId, type: item.type,
+               modelCode: ctx.modelCode, colorName: ctx.colorName, rawError: rawErr
+             }));
            } else {
              item.status = 'pending'; // retry
+             Logger.warn('telegram', 'processQueue', `[Item ${item?.id}] Retry ${item.attemptCount}: ${rawErr}`);
            }
-           item.error = e.message;
            await db.telegramQueue.put(item);
         } catch(innerE) {
            Logger.error('telegram', 'processQueue', `Failed to update queue item ${item.id}`, innerE.message);

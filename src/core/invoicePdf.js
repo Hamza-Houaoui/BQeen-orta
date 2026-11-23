@@ -232,24 +232,39 @@ export async function buildInvoicePdf(params) {
     }
     const sizesStr = (item.sizes || []).map(s => `${s.size}×${s.qty}`).join(', ');
     const qty = (item.sizes || []).reduce((s, x) => s + (x.qty || 0), 0) || item.totalQty || 1;
-    const lineTotal = item.totalPrice != null ? item.totalPrice : (qty * (item.unitPrice || 0));
+    const itemDisc = parseFloat(item.discount) || 0;
+    const grossTotal = qty * (item.unitPrice || 0);
+    const lineTotal = item.totalPrice != null ? item.totalPrice : Math.max(0, grossTotal - itemDisc);
     return {
       code: item.catalogCode,
       barcode: barcodeData,
       color: item.colorName || item.colorCode || '',
       thumb,
       sizes: sizesStr,
+      qty,
+      qtyStr: `${qty} pcs`,
       price: fmtMoney(item.unitPrice || 0),
+      gross: fmtMoney(grossTotal),
+      discount: itemDisc,
+      discountStr: itemDisc > 0 ? `-${fmtMoney(itemDisc)}` : '-',
       total: fmtMoney(lineTotal),
       lineTotal,
     };
   }));
 
+  const hasLineDiscount = itemsForTable.some(r => (r.discount || 0) > 0);
+
   doc.autoTable({
     startY: y,
     margin: { left: margin, right: margin },
-    head: [['#', 'Model', 'Color', 'Sizes', 'Price', 'Total']],
-    body: itemsForTable.map((r, i) => [i + 1, r.code, r.color, r.sizes, r.price, r.total]),
+    head: hasLineDiscount
+      ? [['#', 'Model', 'Color', 'Sizes', 'Qty', 'Price', 'Gross', 'Disc', 'Total']]
+      : [['#', 'Model', 'Color', 'Sizes', 'Qty', 'Price', 'Total']],
+    body: itemsForTable.map((r, i) =>
+      hasLineDiscount
+        ? [i + 1, r.code, r.color, r.sizes, r.qtyStr, r.price, r.gross, r.discountStr, r.total]
+        : [i + 1, r.code, r.color, r.sizes, r.qtyStr, r.price, r.total]
+    ),
     styles: { cellPadding: { top: 4, right: 3, bottom: 4, left: 3 }, fontSize: 8 },
     didParseCell: (data) => {
       if (data.section === 'head') {
@@ -267,6 +282,11 @@ export async function buildInvoicePdf(params) {
           }
         } else if (data.column.index === 2) {
           data.cell.styles.cellPadding = { top: 4, right: 8, bottom: 4, left: 3 };
+        } else if (hasLineDiscount && data.column.index === 7 && row && row.discount > 0) {
+          data.cell.styles.textColor = [220, 38, 38];
+          data.cell.styles.fontStyle = 'bold';
+        } else if ((hasLineDiscount && data.column.index === 8) || (!hasLineDiscount && data.column.index === 6)) {
+          data.cell.styles.fontStyle = 'bold';
         }
       }
     },
@@ -301,13 +321,24 @@ export async function buildInvoicePdf(params) {
         }
       }
     },
-    columnStyles: {
-      0: { cellWidth: 10 },
-      1: { cellWidth: 55 },
-      2: { cellWidth: 36 },
+    columnStyles: hasLineDiscount ? {
+      0: { cellWidth: 8, halign: 'center' },
+      1: { cellWidth: 44 },
+      2: { cellWidth: 30 },
+      3: { cellWidth: 28 },
+      4: { cellWidth: 14, halign: 'center' },
+      5: { cellWidth: 16, halign: 'right' },
+      6: { cellWidth: 17, halign: 'right' },
+      7: { cellWidth: 15, halign: 'right' },
+      8: { cellWidth: 18, halign: 'right' },
+    } : {
+      0: { cellWidth: 9, halign: 'center' },
+      1: { cellWidth: 50 },
+      2: { cellWidth: 35 },
       3: { cellWidth: 34 },
-      4: { cellWidth: 22, halign: 'right' },
-      5: { cellWidth: 25, halign: 'right' },
+      4: { cellWidth: 17, halign: 'center' },
+      5: { cellWidth: 21, halign: 'right' },
+      6: { cellWidth: 24, halign: 'right' },
     },
     tableWidth: 'auto',
     theme: 'striped',
@@ -316,9 +347,39 @@ export async function buildInvoicePdf(params) {
   const finalY = doc.lastAutoTable.finalY || y + 30;
 
   // ── Totals ───────────────────────────────────────────
+  const totalModels = itemsForTable.length;
+  const totalPieces = itemsForTable.reduce((s, r) => s + (r.qty || 0), 0);
+
   const subtotal = itemsForTable.reduce((s, r) => s + (r.lineTotal || 0), 0);
   const discountVal = parseFloat(discount) || 0;
   const finalTotal = subtotal - discountVal;
+
+  // Left Summary Box (Total Models & Total Pieces)
+  const boxX = margin;
+  const boxY = finalY + 6;
+  const boxW = 58;
+  const boxH = 20;
+  doc.setFillColor(250, 250, 250);
+  doc.setDrawColor(212, 175, 55);
+  doc.setLineWidth(0.4);
+  doc.roundedRect(boxX, boxY, boxW, boxH, 2, 2, 'FD');
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(90, 90, 90);
+  doc.text('Total Models:', boxX + 4, boxY + 7.5);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(0, 0, 0);
+  doc.text(String(totalModels), boxX + boxW - 4, boxY + 7.5, { align: 'right' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(90, 90, 90);
+  doc.text('Total Pieces:', boxX + 4, boxY + 15.5);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(212, 175, 55);
+  doc.text(`${totalPieces} pcs`, boxX + boxW - 4, boxY + 15.5, { align: 'right' });
+  doc.setTextColor(0, 0, 0);
+
   let ty = finalY + 8;
   doc.setFontSize(11);
   doc.setFont('helvetica', 'normal');
@@ -357,6 +418,9 @@ export async function buildInvoicePdf(params) {
     ty += 8;
   }
 
+  // Ensure note starts below the summary box if it is taller
+  ty = Math.max(ty, boxY + boxH + 4);
+
   // ── Note (plain black text, no frame) ───────────────
   if (note && String(note).trim()) {
     ty += 6;
@@ -370,11 +434,13 @@ export async function buildInvoicePdf(params) {
   }
 
   // ── Footer (professional English) ────────────────────
-  const footerEn = 'No return or exchange is allowed after the date of the invoice. Thank you for your understanding.';
+  const footerEn = 'Returns and exchanges are accepted within 2 weeks of the invoice date. Return shipping costs are covered by the customer, except for manufacturing defects.';
   doc.setFont('helvetica', 'italic');
   doc.setFontSize(8);
   doc.setTextColor(150, 150, 150);
-  doc.text(footerEn, pageW / 2, doc.internal.pageSize.getHeight() - 10, { align: 'center' });
+  const footerLines = doc.splitTextToSize(footerEn, pageW - margin * 2);
+  const footerY = doc.internal.pageSize.getHeight() - (footerLines.length > 1 ? 12 : 10);
+  doc.text(footerLines, pageW / 2, footerY, { align: 'center' });
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(0, 0, 0);
 

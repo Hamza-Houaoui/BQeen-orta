@@ -12,6 +12,12 @@ import { toast } from '../components/Toaster';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { exportRowsToExcel, readImportRows } from '../core/exportExcel';
 
+const compareModelCodesDesc = (a, b) => {
+  const codeA = String(a?.code ?? '').trim();
+  const codeB = String(b?.code ?? '').trim();
+  return codeB.localeCompare(codeA, undefined, { numeric: true, sensitivity: 'base' });
+};
+
 const ModelCardBackground = ({ asset }) => {
   const [url, setUrl] = useState(null);
   
@@ -63,7 +69,7 @@ export default function ModelsScreen() {
 
   const handleExport = async () => {
     try {
-      const allModels = await db.catalog.toArray();
+      const allModels = (await db.catalog.toArray()).sort(compareModelCodesDesc);
       const allColors = await db.modelColors.toArray();
       const allFactories = await db.factories.toArray();
       const allSeries = await db.sizeSeries.toArray();
@@ -289,6 +295,7 @@ export default function ModelsScreen() {
 
         return { ...cat, factory, swatches, totalStock, colorCount: mcs.length, firstAsset, sizes };
       }));
+      enriched.sort(compareModelCodesDesc);
       setCatalog(enriched);
       setFactories(facts);
       setColors(cols);

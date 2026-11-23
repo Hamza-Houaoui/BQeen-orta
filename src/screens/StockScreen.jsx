@@ -6,6 +6,12 @@ import { exportRowsToExcel } from '../core/exportExcel';
 import { processTelegramQueue } from '../core/telegramPublisher';
 import { escapeHtml } from '../toolbox/telegramFormatter';
 
+const compareModelCodesDesc = (a, b) => {
+  const codeA = String(a?.code ?? '').trim();
+  const codeB = String(b?.code ?? '').trim();
+  return codeB.localeCompare(codeA, undefined, { numeric: true, sensitivity: 'base' });
+};
+
 const buildStockReport = (models) => {
   const blocks = [];
   for (const m of models) {
@@ -273,7 +279,9 @@ export default function StockScreen() {
         modelsMap[mc.catalogId].totalStock += total;
       }
 
-      const rows = Object.values(modelsMap).filter(m => m.colors.length > 0);
+      const rows = Object.values(modelsMap)
+        .filter(m => m.colors.length > 0)
+        .sort(compareModelCodesDesc);
       setModels(rows);
     } catch(e) { console.error(e); }
     setLoading(false);

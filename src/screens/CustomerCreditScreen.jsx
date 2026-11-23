@@ -227,7 +227,7 @@ export default function CustomerCreditScreen() {
       doc.setTextColor(0, 0, 0);
 
       // Footer
-      const footerEn = 'No return or exchange is allowed after the date of the invoice. Thank you for your understanding.';
+      const footerEn = 'Returns and exchanges are accepted within 2 weeks of the invoice date. Return shipping costs are covered by the customer, except for manufacturing defects.';
       doc.setFont('helvetica', 'italic');
       doc.setFontSize(8);
       doc.setTextColor(150, 150, 150);
