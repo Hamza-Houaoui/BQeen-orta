@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ClipboardList, RefreshCw, Trash2, Info, Camera, FileText } from 'lucide-react';
 import db from '../core/db';
 import { toast } from '../components/Toaster';
@@ -42,16 +42,37 @@ export default function StockLogScreen() {
     { label: 'Deposit Cancelled', value: 'deposit_cancel' }
   ];
 
-  useEffect(() => { load(); }, []);
+  const loadSeqRef = useRef(0);
 
-  const load = async () => {
+  const load = async (searchCode = modelQ) => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
-    const all = await db.stockLog.orderBy('date').reverse().limit(500).toArray();
+    const trimmed = String(searchCode || '').trim().toLowerCase();
+    let all;
+    if (trimmed) {
+      // When searching a model code, fetch FULL history from day 1 (no 500 limit)
+      all = await db.stockLog
+        .orderBy('date')
+        .reverse()
+        .filter(l => l.catalogCode?.toLowerCase().includes(trimmed))
+        .toArray();
+    } else {
+      // Default browse view: latest 500 movements to keep the screen fast
+      all = await db.stockLog.orderBy('date').reverse().limit(500).toArray();
+    }
+    if (seq !== loadSeqRef.current) return; // ignore stale search response
     setLogs(all);
-    const clrs = await db.colors.toArray();
-    setDbColors(clrs);
+    if (dbColors.length === 0) {
+      const clrs = await db.colors.toArray();
+      if (seq === loadSeqRef.current) setDbColors(clrs);
+    }
     setLoading(false);
   };
+
+  useEffect(() => {
+    const t = setTimeout(() => { load(modelQ); }, modelQ ? 180 : 0);
+    return () => clearTimeout(t);
+  }, [modelQ]);
 
   const clearLog = async () => {
     if (!confirm('Clear all stock log entries?')) return;
@@ -74,10 +95,8 @@ export default function StockLogScreen() {
       deposit_cancel: '⚪ Deposit Cancel',
     }[t] || (t || '').toUpperCase());
 
-    const inTypes = ['factory_in', 'customer_return', 'deposit_cancel'];
-    const outTypes = ['sale', 'factory_return', 'deposit'];
-    const totalIn = logs.filter(l => inTypes.includes(l.type)).reduce((s, l) => s + (l.change||0), 0);
-    const totalOut = logs.filter(l => outTypes.includes(l.type)).reduce((s, l) => s + Math.abs(l.change||0), 0);
+    const totalIn = logs.filter(l => (Number(l.change) || 0) > 0).reduce((s, l) => s + (Number(l.change) || 0), 0);
+    const totalOut = logs.filter(l => (Number(l.change) || 0) < 0).reduce((s, l) => s + Math.abs(Number(l.change) || 0), 0);
 
     const now = new Date();
     const dateStr = now.toLocaleDateString('en-GB');
@@ -172,8 +191,8 @@ export default function StockLogScreen() {
     return true;
   });
 
-  const totalIn  = filtered.filter(l => ['factory_in','customer_return','deposit_cancel'].includes(l.type)).reduce((s,l) => s + (l.change||0), 0);
-  const totalOut = filtered.filter(l => ['sale','factory_return','deposit'].includes(l.type)).reduce((s,l) => s + Math.abs(l.change||0), 0);
+  const totalIn  = filtered.filter(l => (Number(l.change) || 0) > 0).reduce((s, l) => s + (Number(l.change) || 0), 0);
+  const totalOut = filtered.filter(l => (Number(l.change) || 0) < 0).reduce((s, l) => s + Math.abs(Number(l.change) || 0), 0);
 
   return (
     <>
@@ -182,7 +201,7 @@ export default function StockLogScreen() {
         <div className="page-title"><ClipboardList size={22}/> STOCK MOVEMENT LOG</div>
         <div className="page-actions">
           <button className="btn btn-secondary btn-sm" onClick={handleLogReport}><FileText size={13}/> RAPORT</button>
-          <button className="btn btn-secondary btn-sm" onClick={load}><RefreshCw size={13}/> Refresh</button>
+          <button className="btn btn-secondary btn-sm" onClick={() => load(modelQ)}><RefreshCw size={13}/> Refresh</button>
           <button className="btn btn-danger btn-sm" onClick={clearLog}><Trash2 size={13}/> Clear Log</button>
         </div>
       </div>
