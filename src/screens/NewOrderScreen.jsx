@@ -1189,8 +1189,8 @@ export default function NewOrderScreen() {
                   borderRadius: 10, padding: 14, border: '1px solid var(--border-gold)',
                   transition: 'background 0.3s ease'
                 }}>
-                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 10 }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'stretch', justifyContent: 'space-between', gap: 16, marginBottom: 14 }}>
+                    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
                       <div className="model-code" style={{ fontSize: '1.8rem', lineHeight: 1 }}>{modelResult.code}</div>
                       <div className="text-muted" style={{ fontSize: '1rem' }}>
                         Factory: <span className="text-gold">{modelResult.factoryName || modelResult.factoryId}</span>
@@ -1224,68 +1224,71 @@ export default function NewOrderScreen() {
                           </div>
                         ))}
                       </div>
+                      {/* Sizes directly under colors on the left */}
+                      {selectedColor && (
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: 14, marginTop: 14 }}>
+                          <button className="btn" style={{ flexShrink: 0, height: 60, width: 56, fontSize: '1.9rem', borderRadius: 14, background: 'rgba(239, 68, 68, 0.15)', color: 'var(--red)', border: '1px solid var(--red)', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => changeAllSizes(-1)}>-</button>
+
+                          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
+                            {(selectedColor.stock || []).map(({ size, qty }) => (
+                              <div key={size} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                                <button 
+                                  className="btn btn-secondary" 
+                                  style={{ 
+                                    padding: '6px 0', width: 50, fontSize: '1.2rem', borderRadius: 8, lineHeight: 1,
+                                    background: selectedColor?.hex ? `${selectedColor.hex}33` : undefined,
+                                    borderColor: selectedColor?.hex ? `${selectedColor.hex}80` : undefined,
+                                    textShadow: selectedColor?.hex ? '0 1px 2px rgba(0,0,0,0.5)' : undefined
+                                  }} 
+                                  onClick={() => changeSingleSize(size, 1)}
+                                >
+                                  +
+                                </button>
+                                <div style={{ color: qty > 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700, fontSize: '0.9rem', letterSpacing: 0.5 }}>{size}</div>
+                                <input
+                                  type="number" min={0} max={qty}
+                                  value={sizeQtys[size] || ''}
+                                  onChange={e => setSizeQtys(prev => ({ ...prev, [size]: e.target.value }))}
+                                  style={{ 
+                                    width: 60, textAlign: 'center', padding: '8px 4px', fontSize: '1.1rem', fontWeight: 700,
+                                    color: (parseInt(sizeQtys[size]) || 0) > 0 
+                                      ? ((parseInt(sizeQtys[size]) || 0) > qty ? 'var(--red)' : 'var(--green)') 
+                                      : 'var(--text-muted)'
+                                  }}
+                                  placeholder={`/${qty}`}
+                                />
+                                <button 
+                                  className="btn btn-secondary" 
+                                  style={{ 
+                                    padding: '6px 0', width: 50, fontSize: '1.2rem', borderRadius: 8, lineHeight: 1,
+                                    background: selectedColor?.hex ? `${selectedColor.hex}33` : undefined,
+                                    borderColor: selectedColor?.hex ? `${selectedColor.hex}80` : undefined,
+                                    textShadow: selectedColor?.hex ? '0 1px 2px rgba(0,0,0,0.5)' : undefined
+                                  }} 
+                                  onClick={() => changeSingleSize(size, -1)}
+                                >
+                                  -
+                                </button>
+                                <div style={{ fontSize: '0.7rem', color: qty === 0 ? 'var(--red)' : 'var(--text-muted)', textAlign: 'center', marginTop: 4 }}>
+                                  avail: {qty}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+
+                          <button className="btn" style={{ flexShrink: 0, height: 60, width: 56, fontSize: '1.9rem', borderRadius: 14, background: 'rgba(34, 197, 94, 0.15)', color: 'var(--green)', border: '1px solid var(--green)', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => changeAllSizes(1)}>+</button>
+                        </div>
+                      )}
                     </div>
 
-                    <div style={{ flexShrink: 0, marginLeft: 16 }}>
-                      <Thumbnail asset={selectedColor?.assets?.[0] || modelResult.firstAsset} width={110} height={150} />
+                    <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center' }}>
+                      <Thumbnail asset={selectedColor?.assets?.find(a => a && a.type !== 'video') || selectedColor?.assets?.[0] || modelResult.firstAsset} width={210} height={310} />
                     </div>
                   </div>
 
-                  {/* Sizes */}
+                  {/* Series info */}
                   {selectedColor && (
                     <div>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 20, marginBottom: 16 }}>
-                        <button className="btn" style={{ flexShrink: 0, height: 64, width: 64, fontSize: '2rem', borderRadius: 16, background: 'rgba(239, 68, 68, 0.15)', color: 'var(--red)', border: '1px solid var(--red)', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => changeAllSizes(-1)}>-</button>
-
-                        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
-                          {(selectedColor.stock || []).map(({ size, qty }) => (
-                            <div key={size} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-                              <button 
-                                className="btn btn-secondary" 
-                                style={{ 
-                                  padding: '6px 0', width: 50, fontSize: '1.2rem', borderRadius: 8, lineHeight: 1,
-                                  background: selectedColor?.hex ? `${selectedColor.hex}33` : undefined,
-                                  borderColor: selectedColor?.hex ? `${selectedColor.hex}80` : undefined,
-                                  textShadow: selectedColor?.hex ? '0 1px 2px rgba(0,0,0,0.5)' : undefined
-                                }} 
-                                onClick={() => changeSingleSize(size, 1)}
-                              >
-                                +
-                              </button>
-                              <div style={{ color: qty > 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700, fontSize: '0.9rem', letterSpacing: 0.5 }}>{size}</div>
-                              <input
-                                type="number" min={0} max={qty}
-                                value={sizeQtys[size] || ''}
-                                onChange={e => setSizeQtys(prev => ({ ...prev, [size]: e.target.value }))}
-                                style={{ 
-                                  width: 60, textAlign: 'center', padding: '8px 4px', fontSize: '1.1rem', fontWeight: 700,
-                                  color: (parseInt(sizeQtys[size]) || 0) > 0 
-                                    ? ((parseInt(sizeQtys[size]) || 0) > qty ? 'var(--red)' : 'var(--green)') 
-                                    : 'var(--text-muted)'
-                                }}
-                                placeholder={`/${qty}`}
-                              />
-                              <button 
-                                className="btn btn-secondary" 
-                                style={{ 
-                                  padding: '6px 0', width: 50, fontSize: '1.2rem', borderRadius: 8, lineHeight: 1,
-                                  background: selectedColor?.hex ? `${selectedColor.hex}33` : undefined,
-                                  borderColor: selectedColor?.hex ? `${selectedColor.hex}80` : undefined,
-                                  textShadow: selectedColor?.hex ? '0 1px 2px rgba(0,0,0,0.5)' : undefined
-                                }} 
-                                onClick={() => changeSingleSize(size, -1)}
-                              >
-                                -
-                              </button>
-                              <div style={{ fontSize: '0.7rem', color: qty === 0 ? 'var(--red)' : 'var(--text-muted)', textAlign: 'center', marginTop: 4 }}>
-                                avail: {qty}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-
-                        <button className="btn" style={{ flexShrink: 0, height: 64, width: 64, fontSize: '2rem', borderRadius: 16, background: 'rgba(34, 197, 94, 0.15)', color: 'var(--green)', border: '1px solid var(--green)', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => changeAllSizes(1)}>+</button>
-                      </div>
 
                       {/* Series info */}
                       {(() => {
