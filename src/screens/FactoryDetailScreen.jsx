@@ -39,6 +39,10 @@ export default function FactoryDetailScreen() {
   const [allColors, setAllColors] = useState([]);
   const [saving, setSaving] = useState(false);
   const [showSaveConfirm, setShowSaveConfirm] = useState(false);
+  const [showCamera, setShowCamera] = useState(false);
+  const cameraVideoRef = React.useRef(null);
+  const cameraStreamRef = React.useRef(null);
+  const photoInputRef = React.useRef(null);
 
   useEffect(() => { load(); }, [id]);
 
@@ -354,13 +358,73 @@ export default function FactoryDetailScreen() {
       setInvoicePhoto(file);
       setPhotoPreview(URL.createObjectURL(file));
     }
+    e.target.value = '';
   };
 
-  const getModelThumbnail = (modelId) => {
-    const mcWithImage = allModelColors.find(mc => mc.catalogId === modelId && mc.assets?.length > 0);
-    if (!mcWithImage) return null;
-    const asset = mcWithImage.assets[0];
-    if (!asset.blob) return null;
+  const closeInvoiceCamera = () => {
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach(t => t.stop());
+      cameraStreamRef.current = null;
+    }
+    setShowCamera(false);
+  };
+
+  // Use getUserMedia directly because Huawei/HarmonyOS file chooser ignores capture="environment".
+  const openInvoiceCamera = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      photoInputRef.current?.click();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+        audio: false,
+      });
+      cameraStreamRef.current = stream;
+      setShowCamera(true);
+      setTimeout(() => {
+        if (cameraVideoRef.current) {
+          cameraVideoRef.current.srcObject = stream;
+          cameraVideoRef.current.play().catch(() => {});
+        }
+      }, 50);
+    } catch (err) {
+      photoInputRef.current?.click();
+    }
+  };
+
+  const captureInvoiceFrame = () => {
+    const video = cameraVideoRef.current;
+    if (!video || !video.videoWidth) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob((blob) => {
+      if (blob) {
+        const file = new File([blob], `invoice_${Date.now()}.jpg`, { type: 'image/jpeg' });
+        setInvoicePhoto(file);
+        setPhotoPreview(URL.createObjectURL(file));
+      }
+      closeInvoiceCamera();
+    }, 'image/jpeg', 0.9);
+  };
+
+  const isDarkHex = (hex) => {
+    if (!hex || typeof hex !== 'string') return false;
+    let h = hex.replace('#', '').trim();
+    if (h.length === 3) h = h.split('').map(c => c + c).join('');
+    if (h.length !== 6) return false;
+    const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+    return (r * 299 + g * 587 + b * 114) / 1000 < 60;
+  };
+
+  const getModelThumbnail = (modelId, colorId = null) => {
+    const pickImage = (mc) => mc?.assets?.find(a => a && a.type !== 'video' && a.blob) || mc?.assets?.find(a => a && a.blob);
+    let mcWithImage = colorId ? allModelColors.find(mc => mc.catalogId === modelId && mc.id === colorId && pickImage(mc)) : null;
+    if (!mcWithImage) mcWithImage = allModelColors.find(mc => mc.catalogId === modelId && pickImage(mc));
+    const asset = pickImage(mcWithImage);
+    if (!asset?.blob) return null;
     try {
       return URL.createObjectURL(asset.blob);
     } catch(e) { return null; }
@@ -386,6 +450,7 @@ export default function FactoryDetailScreen() {
           factoryPrice: model.factoryPrice || 0,
           availableColors: colorsForModel,
           colorName: colorsForModel.length > 0 ? colorsForModel[0].name : '',
+          colorId: colorsForModel.length > 0 ? colorsForModel[0].id : null,
           sizes: sizeList,
           sizeQtys: {},
         };
@@ -641,16 +706,16 @@ export default function FactoryDetailScreen() {
       {/* Invoice / Return Modal */}
       {(modal==='invoice'||modal==='return') && (
         <div className="modal-overlay" onClick={()=>setModal(null)}>
-          <div className="modal-box modal-box-lg" onClick={e=>e.stopPropagation()} style={{ background: modal === 'invoice' ? 'linear-gradient(to right, rgba(239, 68, 68, 0.1) 0%, var(--surface) 60%)' : modal === 'return' ? 'linear-gradient(to right, rgba(245, 158, 11, 0.1) 0%, var(--surface) 60%)' : 'var(--surface)' }}>
-            <div className="modal-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 32 }}>
+          <div className="modal-box modal-box-lg" onClick={e=>e.stopPropagation()} style={{ maxWidth: 'min(940px, 96vw)', width: '96%', padding: '18px 14px', background: modal === 'invoice' ? 'linear-gradient(to right, rgba(239, 68, 68, 0.1) 0%, var(--surface) 60%)' : modal === 'return' ? 'linear-gradient(to right, rgba(245, 158, 11, 0.1) 0%, var(--surface) 60%)' : 'var(--surface)' }}>
+            <div className="modal-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   {modal==='invoice'?<><Plus size={16}/> Import Invoice</>:<><RotateCcw size={16}/> Return Invoice</>}
                 </div>
-                <label className="btn btn-secondary" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8, margin: 0, fontWeight: 500, fontSize: '0.95rem', padding: '6px 14px' }}>
-                  <Camera size={18}/> Invoice Photo
-                  <input type="file" accept="image/*" capture="environment" hidden onChange={handlePhotoCapture} />
-                </label>
+                <button type="button" className="btn btn-secondary" onClick={openInvoiceCamera} style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8, margin: 0, fontWeight: 500, fontSize: '0.9rem', padding: '6px 12px' }}>
+                  <Camera size={17}/> Invoice Photo
+                </button>
+                <input ref={photoInputRef} type="file" accept="image/*" capture="environment" hidden onChange={handlePhotoCapture} />
               </div>
               {photoPreview && (
                 <div style={{ position: 'relative', width: 80, height: 80, borderRadius: 8, overflow: 'hidden', border: '1px solid var(--border-gold)', boxShadow: '0 6px 16px rgba(0,0,0,0.4)' }}>
@@ -667,27 +732,33 @@ export default function FactoryDetailScreen() {
             </div>
             <div className="form-label" style={{marginBottom:8}}>Items</div>
             <div className="table-wrap" style={{marginBottom:12, overflow: 'visible'}}>
-              <table>
-                <thead><tr><th style={{ minWidth: 180 }}>Model Code</th><th>Color</th><th>Qty</th><th>Factory Price</th><th>Total</th><th></th></tr></thead>
+              <table style={{ width: '100%' }}>
+                <thead><tr><th style={{ width: 135, padding: '8px 6px' }}>Model Code</th><th style={{ padding: '8px 6px' }}>Color</th><th style={{ padding: '8px 6px', textAlign: 'center' }}>Qty</th><th style={{ width: 82, padding: '8px 6px' }}>Factory Price</th><th style={{ width: 76, padding: '8px 6px' }}>Total</th><th style={{ width: 32, padding: '8px 4px' }}></th></tr></thead>
                 <tbody>
                   {invoiceItems.map((item,i) => {
                     const selColor = item.availableColors?.find(c => c.name === item.colorName);
+                    const rowThumb = item.catalogId ? getModelThumbnail(item.catalogId, item.colorId || selColor?.id) : null;
+                    const qtyBtnStyle = (hex) => {
+                      if (!hex) return {};
+                      if (isDarkHex(hex)) return { background: 'rgba(255,255,255,0.12)', color: '#ffffff', border: '1px solid rgba(255,255,255,0.6)' };
+                      return { background: `${hex}44`, color: hex, border: `1px solid ${hex}` };
+                    };
                     return (
                     <tr key={i} style={{ background: selColor?.hex ? `linear-gradient(to right, ${selColor.hex}33 0%, transparent 70%)` : undefined }}>
-                      <td style={{ position: 'relative', minWidth: 180 }}>
-                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, width: '100%' }}>
-                          <button className="btn btn-secondary btn-icon" style={{ width: '100%', padding: 6, display: 'flex', justifyContent: 'center', alignItems: 'center' }} onClick={() => { setShowScanner(true); setScannerTargetRow(i); }} title="Scan Barcode">
-                            <Barcode size={16} />
+                      <td style={{ position: 'relative', width: 135, padding: '6px 6px' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5, width: '100%' }}>
+                          <button className="btn btn-secondary btn-icon" style={{ width: '100%', padding: 5, display: 'flex', justifyContent: 'center', alignItems: 'center' }} onClick={() => { setShowScanner(true); setScannerTargetRow(i); }} title="Scan Barcode">
+                            <Barcode size={15} />
                           </button>
-                          {item.catalogId && getModelThumbnail(item.catalogId) && (
-                            <div style={{ width: 50, height: 70, borderRadius: 6, overflow: 'hidden', flexShrink: 0, border: '1px solid var(--border)' }}>
-                              <img src={getModelThumbnail(item.catalogId)} style={{width:'100%', height:'100%', objectFit:'cover'}} alt="" />
+                          {rowThumb && (
+                            <div style={{ width: 44, height: 60, borderRadius: 6, overflow: 'hidden', flexShrink: 0, border: '1px solid var(--border)' }}>
+                              <img src={rowThumb} style={{width:'100%', height:'100%', objectFit:'cover'}} alt="" />
                             </div>
                           )}
                           <div style={{ width: '100%', position: 'relative' }}>
                             <input 
                               value={item.catalogCode} 
-                              style={{padding:'6px 8px',fontSize:'0.82rem', width:'100%', minWidth: 160}} 
+                              style={{padding:'5px 6px',fontSize:'0.8rem', width:'100%'}} 
                               placeholder="Code" 
                               onChange={e=>{
                                 const n=[...invoiceItems];
@@ -720,14 +791,14 @@ export default function FactoryDetailScreen() {
                           </div>
                         </div>
                       </td>
-                      <td>
+                      <td style={{ padding: '6px 6px' }}>
                         {item.availableColors?.length > 0 ? (
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                             {item.availableColors.map((c, cIdx) => (
                               <button
                                 key={cIdx}
                                 className="btn btn-secondary btn-sm"
-                                style={{ padding: '4px 10px', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: 6, minWidth: 120, justifyContent: 'flex-start', overflow: 'hidden', backgroundImage: c.hex ? (item.colorName === c.name ? `linear-gradient(to right, ${c.hex}AA 0%, transparent 80%)` : `linear-gradient(to right, ${c.hex}44 0%, transparent 80%)`) : 'none', border: item.colorName === c.name ? '1px solid var(--gold)' : '1px solid var(--border)', boxShadow: item.colorName === c.name ? '0 0 12px rgba(212,175,55,0.4)' : 'none', transition: 'all 0.2s', color: item.colorName === c.name ? 'var(--gold)' : 'var(--text)' }}
+                                style={{ padding: '4px 8px', fontSize: '0.73rem', display: 'flex', alignItems: 'center', gap: 5, minWidth: 96, justifyContent: 'flex-start', overflow: 'hidden', backgroundImage: c.hex ? (item.colorName === c.name ? `linear-gradient(to right, ${c.hex}AA 0%, transparent 80%)` : `linear-gradient(to right, ${c.hex}44 0%, transparent 80%)`) : 'none', border: item.colorName === c.name ? '1px solid var(--gold)' : '1px solid var(--border)', boxShadow: item.colorName === c.name ? '0 0 12px rgba(212,175,55,0.4)' : 'none', transition: 'all 0.2s', color: item.colorName === c.name ? 'var(--gold)' : 'var(--text)' }}
                                 onClick={(e) => {
                                   e.preventDefault();
                                   const n=[...invoiceItems];
@@ -745,11 +816,11 @@ export default function FactoryDetailScreen() {
                           </div>
                         ) : null}
                       </td>
-                      <td>
+                      <td style={{ padding: '6px 6px' }}>
                         {(modal === 'return' || modal === 'invoice') && item.sizes?.length > 0 ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 280 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 12, justifyContent: 'center' }}>
-                              <button className="btn btn-secondary btn-sm" style={{ padding: '6px 12px', fontSize: '1.2rem', fontWeight: 600, height: 'max-content', background: selColor?.hex ? `${selColor.hex}44` : undefined, color: selColor?.hex || 'var(--text)', border: selColor?.hex ? `1px solid ${selColor.hex}` : undefined }} onClick={() => {
+                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, justifyContent: 'center' }}>
+                              <button className="btn btn-secondary btn-sm" style={{ padding: '4px 10px', fontSize: '1.1rem', fontWeight: 600, height: 'max-content', ...qtyBtnStyle(selColor?.hex) }} onClick={() => {
                                 const n = [...invoiceItems];
                                 const newQtys = { ...(n[i].sizeQtys || {}) };
                                 n[i].sizes.forEach(sz => newQtys[sz] = Math.max(0, (parseInt(newQtys[sz]) || 0) - 1));
@@ -757,16 +828,16 @@ export default function FactoryDetailScreen() {
                                 setInvoiceItems(n);
                               }}>-</button>
                               
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'center' }}>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'center' }}>
                                 {item.sizes.map(sz => (
-                                  <div key={sz} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', width: 28, textAlign: 'center' }}>{sz}</span>
+                                  <div key={sz} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                    <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', width: 24, textAlign: 'center' }}>{sz}</span>
                                     <input
                                       type="number"
                                       min="0"
                                       placeholder="0"
                                       value={item.sizeQtys?.[sz] || ''}
-                                      style={{ padding: '3px 6px', fontSize: '0.8rem', width: 55, textAlign: 'center' }}
+                                      style={{ padding: '3px 4px', fontSize: '0.78rem', width: 46, textAlign: 'center' }}
                                       onChange={e => {
                                         const n = [...invoiceItems];
                                         n[i] = { ...n[i], sizeQtys: { ...(n[i].sizeQtys || {}), [sz]: e.target.value } };
@@ -777,7 +848,7 @@ export default function FactoryDetailScreen() {
                                 ))}
                               </div>
 
-                              <button className="btn btn-secondary btn-sm" style={{ padding: '6px 12px', fontSize: '1.2rem', fontWeight: 600, height: 'max-content', background: selColor?.hex ? `${selColor.hex}44` : undefined, color: selColor?.hex || 'var(--text)', border: selColor?.hex ? `1px solid ${selColor.hex}` : undefined }} onClick={() => {
+                              <button className="btn btn-secondary btn-sm" style={{ padding: '4px 10px', fontSize: '1.1rem', fontWeight: 600, height: 'max-content', ...qtyBtnStyle(selColor?.hex) }} onClick={() => {
                                 const n = [...invoiceItems];
                                 const newQtys = { ...(n[i].sizeQtys || {}) };
                                 n[i].sizes.forEach(sz => newQtys[sz] = (parseInt(newQtys[sz]) || 0) + 1);
@@ -785,15 +856,15 @@ export default function FactoryDetailScreen() {
                                 setInvoiceItems(n);
                               }}>+</button>
                             </div>
-                            <div style={{ fontSize: '0.75rem', color: 'var(--gold)', marginTop: 10, textAlign: 'center', fontWeight: 600 }}>
+                            <div style={{ fontSize: '0.72rem', color: 'var(--gold)', marginTop: 6, textAlign: 'center', fontWeight: 600 }}>
                               Total: {Object.values(item.sizeQtys || {}).reduce((a, b) => a + (parseInt(b) || 0), 0)} pcs
                             </div>
                           </div>
                         ) : null}
                       </td>
-                      <td><input type="number" value={item.factoryPrice} style={{padding:'6px 8px',fontSize:'0.82rem',width:90}} onChange={e=>{const n=[...invoiceItems];n[i]={...n[i],factoryPrice:parseFloat(e.target.value)||0};setInvoiceItems(n);}}/></td>
-                      <td className="text-gold text-bold">${(() => { const sizeSum = Object.values(item.sizeQtys||{}).reduce((a,b)=>a+(parseInt(b)||0),0); return ((sizeSum>0?sizeSum:item.qty)*item.factoryPrice).toFixed(2); })()}</td>
-                      <td><button className="btn btn-danger btn-sm btn-icon" onClick={()=>setInvoiceItems(p=>p.filter((_,j)=>j!==i))}>×</button></td>
+                      <td style={{ padding: '6px 6px' }}><input type="number" value={item.factoryPrice} style={{padding:'5px 6px',fontSize:'0.8rem',width:72}} onChange={e=>{const n=[...invoiceItems];n[i]={...n[i],factoryPrice:parseFloat(e.target.value)||0};setInvoiceItems(n);}}/></td>
+                      <td className="text-gold text-bold" style={{ padding: '6px 6px', whiteSpace: 'nowrap' }}>${(() => { const sizeSum = Object.values(item.sizeQtys||{}).reduce((a,b)=>a+(parseInt(b)||0),0); return ((sizeSum>0?sizeSum:item.qty)*item.factoryPrice).toFixed(2); })()}</td>
+                      <td style={{ padding: '6px 4px' }}><button className="btn btn-danger btn-sm btn-icon" onClick={()=>setInvoiceItems(p=>p.filter((_,j)=>j!==i))}>×</button></td>
                     </tr>
                   ); })}
                 </tbody>
@@ -823,6 +894,22 @@ export default function FactoryDetailScreen() {
       )}
 
       {/* Save Confirmation / Photo Comparison Modal */}
+      {showCamera && (
+        <div className="modal-overlay" style={{ zIndex: 1100 }} onClick={closeInvoiceCamera}>
+          <div className="modal-box" style={{ maxWidth: 520, width: '94%', padding: 14 }} onClick={e => e.stopPropagation()}>
+            <div className="modal-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <span><Camera size={16} style={{ marginRight: 6 }}/> Invoice Camera</span>
+              <button className="btn btn-secondary btn-sm" onClick={() => { closeInvoiceCamera(); photoInputRef.current?.click(); }}>Gallery</button>
+            </div>
+            <video ref={cameraVideoRef} autoPlay playsInline muted style={{ width: '100%', maxHeight: '60vh', borderRadius: 8, background: '#000', objectFit: 'cover' }} />
+            <div className="modal-actions" style={{ marginTop: 12 }}>
+              <button className="btn btn-secondary" onClick={closeInvoiceCamera}>Cancel</button>
+              <button className="btn btn-primary" onClick={captureInvoiceFrame}><Camera size={15}/> Capture</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showSaveConfirm && (modal === 'invoice' || modal === 'return') && (
         <div className="modal-overlay" style={{ zIndex: 1200 }} onClick={() => setShowSaveConfirm(false)}>
           <div className="modal-box modal-box-lg" style={{ maxWidth: 720, width: '95%' }} onClick={e => e.stopPropagation()}>
