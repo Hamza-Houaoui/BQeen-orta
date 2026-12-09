@@ -322,13 +322,14 @@ export default function HistoryScreen() {
           if (item.colorId) {
             const exactColor = mcs.find(c => c.id === item.colorId);
             if (exactColor && exactColor.assets && exactColor.assets.length > 0) {
-              foundAsset = exactColor.assets[0];
+              // Prefer a photo over a video (PDF thumbnails need an image).
+              foundAsset = exactColor.assets.find(a => a && a.type !== 'video') || exactColor.assets[0];
             }
           }
           if (!foundAsset) {
             for (const mc of mcs) {
               if (mc.assets && mc.assets.length > 0) {
-                foundAsset = mc.assets[0];
+                foundAsset = mc.assets.find(a => a && a.type !== 'video') || mc.assets[0];
                 break;
               }
             }
@@ -501,6 +502,7 @@ export default function HistoryScreen() {
       Logger.info('invoices', 'returnOrder', `Order returned, refund: ${refundAmount}`, { id: order.id });
       EventBus.emit(EVENTS.TREASURY_CHANGED, { room: 'invoices', ref: order.number });
       load();
+      navigate(`/new-order?cloneId=${order.id}`);
     } catch (e) {
       toast.error(e.message);
       Logger.error('invoices', 'returnOrder', e.message);

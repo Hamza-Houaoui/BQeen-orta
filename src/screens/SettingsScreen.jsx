@@ -22,6 +22,16 @@ const CHANNELS = [
   { key: 'catalogStockChatId',   label: 'Catalog Stock Channel',  desc: 'WhatsApp catalog_stock.json sync' },
 ];
 
+// Defined outside SettingsScreen: an inner component remounts its inputs on every keystroke (keyboard closes).
+const Section = ({ title, children }) => (
+  <div className="card" style={{ marginBottom: 16 }}>
+    <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--gold)', letterSpacing: 1.5, marginBottom: 16, paddingBottom: 10, borderBottom: '1px solid var(--border-gold)' }}>
+      {title}
+    </div>
+    {children}
+  </div>
+);
+
 export default function SettingsScreen() {
   const [form, setForm] = useState({ ...DEFAULT_SETTINGS });
   const [showToken, setShowToken] = useState(false);
@@ -137,15 +147,6 @@ export default function SettingsScreen() {
       if (form[key]) await testChannel(key);
     }
   };
-
-  const Section = ({ title, children }) => (
-    <div className="card" style={{ marginBottom: 16 }}>
-      <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--gold)', letterSpacing: 1.5, marginBottom: 16, paddingBottom: 10, borderBottom: '1px solid var(--border-gold)' }}>
-        {title}
-      </div>
-      {children}
-    </div>
-  );
 
   return (
     <ErrorBoundary room="settings">

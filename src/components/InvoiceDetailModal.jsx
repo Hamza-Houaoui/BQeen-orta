@@ -1,6 +1,7 @@
 import { isWatcherDevice, maskPhone } from '../core/deviceSync';
 import { getSettings } from '../core/store';
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { FileText, RotateCcw, AlertTriangle, Check } from 'lucide-react';
 import db from '../core/db';
 import { toast } from '../components/Toaster';
@@ -75,6 +76,7 @@ const HistoryModelCell = ({ asset, code }) => {
 };
 
 export default function InvoiceDetailModal({ order, onClose, onRefresh }) {
+  const navigate = useNavigate();
   const [selectedOrderAssets, setSelectedOrderAssets] = useState({});
   const [showPayModal, setShowPayModal] = useState(false);
   const [payAmount, setPayAmount] = useState('');
@@ -224,6 +226,7 @@ export default function InvoiceDetailModal({ order, onClose, onRefresh }) {
       EventBus.emit(EVENTS.TREASURY_CHANGED, { room: 'invoices', ref: order.number });
       onClose();
       if (onRefresh) onRefresh();
+      navigate(`/new-order?cloneId=${order.id}`);
     } catch (e) {
       toast.error(e.message);
       Logger.error('invoices', 'returnOrder', e.message);

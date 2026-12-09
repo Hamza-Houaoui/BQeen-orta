@@ -39,6 +39,56 @@ async function resolveItemContext(item) {
 }
 
 
+// Telegram Bot API does not generate video previews (shows black box),
+// so we grab a frame ourselves: JPEG, max 320px, as Telegram requires.
+export async function extractVideoThumb(blob) {
+  if (typeof document === 'undefined' || !blob) return null;
+  const url = URL.createObjectURL(blob);
+  try {
+    return await new Promise((resolve) => {
+      const video = document.createElement('video');
+      let timer;
+      const done = (v) => { clearTimeout(timer); resolve(v); };
+      timer = setTimeout(() => done(null), 8000);
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = 'auto';
+      video.onerror = () => done(null);
+      video.onloadedmetadata = () => {
+        const d = Number.isFinite(video.duration) ? video.duration : 1;
+        video.currentTime = Math.min(0.5, d / 2);
+      };
+      video.onseeked = () => {
+        const w = video.videoWidth, h = video.videoHeight;
+        if (!w || !h) return done(null);
+        const scale = Math.min(1, 320 / Math.max(w, h));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(w * scale);
+        canvas.height = Math.round(h * scale);
+        canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+        const duration = Number.isFinite(video.duration) ? Math.round(video.duration) : 0;
+        canvas.toBlob(b => done(b ? { thumb: b, width: w, height: h, duration } : null), 'image/jpeg', 0.8);
+      };
+      video.src = url;
+    });
+  } catch (e) {
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// Adds thumbnail + size/duration to a single sendVideo FormData. Never throws.
+async function appendVideoFields(formData, blob) {
+  formData.append('supports_streaming', 'true');
+  const meta = await extractVideoThumb(blob);
+  if (!meta) return;
+  formData.append('thumbnail', meta.thumb, 'thumb.jpg');
+  formData.append('width', String(meta.width));
+  formData.append('height', String(meta.height));
+  if (meta.duration) formData.append('duration', String(meta.duration));
+}
+
 // ============================================================
 // Per-Color Channel Info Calculator (pure function)
 // ============================================================
@@ -690,6 +740,7 @@ export async function processTelegramQueue() {
           const formData = new FormData();
           formData.append('chat_id', chatId);
           formData.append(item.type, item.blob, item.fileName || 'media');
+          if (item.type === 'video') await appendVideoFields(formData, item.blob);
           if (item.caption || item.text) formData.append('caption', item.caption || item.text);
           formData.append('parse_mode', 'HTML');
           if (silent) formData.append('disable_notification', 'true');
@@ -726,6 +777,17 @@ export async function processTelegramQueue() {
               const attach = 'file' + i;
               input.media = 'attach://' + attach;
               formData.append(attach, effectiveBlob, (asset && asset.name) || ref.fileName || 'media');
+              if (ref.type === 'video') {
+                input.supports_streaming = true;
+                const meta = await extractVideoThumb(effectiveBlob);
+                if (meta) {
+                  formData.append('thumb' + i, meta.thumb, 'thumb' + i + '.jpg');
+                  input.thumbnail = 'attach://thumb' + i;
+                  input.width = meta.width;
+                  input.height = meta.height;
+                  if (meta.duration) input.duration = meta.duration;
+                }
+              }
               uploadedAny = true;
             } else if (fileId) {
               input.media = fileId;
@@ -770,12 +832,14 @@ export async function processTelegramQueue() {
                }
            }
            
-           if (recoveredBlob && !fileId) {
+           // Videos re-upload from blob so they carry a thumbnail (old file_ids have none).
+           if (recoveredBlob && (!fileId || item.type === 'video')) {
                const endpoint = item.type === 'video' ? 'sendVideo' : 'sendPhoto';
                Logger.debug('telegram', 'processQueue', `[Item ${item.id}] Executing ${endpoint} for chat ${chatId} using recovered blob! Payload size: ~${Math.round(recoveredBlob.size/1024)}KB`);
                const formData = new FormData();
                formData.append('chat_id', chatId);
                formData.append(item.type, recoveredBlob, item.fileName || 'media');
+               if (item.type === 'video') await appendVideoFields(formData, recoveredBlob);
                if (item.caption || item.text) formData.append('caption', item.caption || item.text);
                formData.append('parse_mode', 'HTML');
                if (silent) formData.append('disable_notification', 'true');

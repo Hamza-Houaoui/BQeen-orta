@@ -363,7 +363,9 @@ export default function NewOrderScreen() {
     }
     
     setItems(loadedItems);
-    setOrderType(order.type);
+    // Cloned returned orders should default to a valid new order type
+    const nextType = order.type === 'returned' ? (isWatcherDevice() ? 'preforma' : 'paid') : order.type;
+    setOrderType(nextType);
     setDiscount(order.discount ? order.discount.toString() : '');
     if (order.type === 'deposit') setDepositAmount(order.depositAmount ? order.depositAmount.toString() : '');
     if (order.type === 'paid') setPaidExact(order.paidAmount ? order.paidAmount.toString() : '');
@@ -672,7 +674,8 @@ export default function NewOrderScreen() {
       colorId: selectedColor.colorId,
       colorName: selectedColor.colorName,
       hex: selectedColor.hex,
-      firstAsset: selectedColor.assets?.[0] || modelResult.firstAsset,
+      // Prefer a photo over a video (PDF/table thumbnails need an image).
+      firstAsset: selectedColor.assets?.find(a => a && a.type !== 'video') || selectedColor.assets?.[0] || modelResult.firstAsset,
       sizes,
       totalQty,
       unitPrice,

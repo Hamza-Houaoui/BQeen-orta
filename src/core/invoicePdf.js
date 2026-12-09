@@ -222,12 +222,22 @@ export async function buildInvoicePdf(params) {
     const asset = item.firstAsset;
     if (asset && asset.blob) {
       try {
-        thumb = await new Promise((resolve) => {
-          const r = new FileReader();
-          r.onload = () => resolve(r.result);
-          r.onerror = () => resolve(null);
-          r.readAsDataURL(asset.blob);
-        });
+        // jsPDF can't draw a video: use a frame from it instead.
+        const isVideo = asset.type === 'video' || String(asset.blob.type || '').startsWith('video/');
+        let imgBlob = asset.blob;
+        if (isVideo) {
+          const { extractVideoThumb } = await import('./telegramPublisher');
+          const meta = await extractVideoThumb(asset.blob);
+          imgBlob = meta ? meta.thumb : null;
+        }
+        if (imgBlob) {
+          thumb = await new Promise((resolve) => {
+            const r = new FileReader();
+            r.onload = () => resolve(r.result);
+            r.onerror = () => resolve(null);
+            r.readAsDataURL(imgBlob);
+          });
+        }
       } catch (e) { thumb = null; }
     }
     const sizesStr = (item.sizes || []).map(s => `${s.size}×${s.qty}`).join(', ');
