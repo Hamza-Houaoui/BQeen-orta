@@ -24,6 +24,8 @@ export default function StockLogScreen() {
   const [modelQ, setModelQ] = useState('');
   const [selectedColor, setSelectedColor] = useState('');
   const [dbColors, setDbColors] = useState([]);
+  const [colorStockMap, setColorStockMap] = useState({});
+  const [thumbMap, setThumbMap] = useState({});
   const [loading, setLoading] = useState(true);
   const [showScanner, setShowScanner] = useState(false);
   
@@ -62,10 +64,32 @@ export default function StockLogScreen() {
     }
     if (seq !== loadSeqRef.current) return; // ignore stale search response
     setLogs(all);
-    if (dbColors.length === 0) {
-      const clrs = await db.colors.toArray();
-      if (seq === loadSeqRef.current) setDbColors(clrs);
+    const clrs = dbColors.length > 0 ? dbColors : await db.colors.toArray();
+    if (dbColors.length === 0 && seq === loadSeqRef.current) setDbColors(clrs);
+
+    // Build live stock & thumbnail lookups keyed by "MODELCODE::COLORNAME"
+    const [cats, mcs] = await Promise.all([db.catalog.toArray(), db.modelColors.toArray()]);
+    if (seq !== loadSeqRef.current) return;
+    const catCodeById = Object.fromEntries(cats.map(c => [c.id, (c.code || '').toUpperCase()]));
+    const colorNameById = Object.fromEntries(clrs.map(c => [c.id, (c.name || c.code || '').toUpperCase()]));
+    const nextStock = {};
+    const nextThumbs = {};
+    for (const mc of mcs) {
+      const mCode = catCodeById[mc.catalogId];
+      const cName = (colorNameById[mc.colorId] || mc.colorName || mc.colorCode || '').toUpperCase();
+      if (!mCode || !cName) continue;
+      const key = `${mCode}::${cName}`;
+      nextStock[key] = (mc.stock || []).reduce((s, x) => s + (parseInt(x.qty) || 0), 0);
+      const asset = mc.assets?.find(a => a && a.type !== 'video' && a.blob) || mc.assets?.find(a => a && a.blob);
+      if (asset?.blob) {
+        try { nextThumbs[key] = URL.createObjectURL(asset.blob); } catch (e) {}
+      }
     }
+    setThumbMap(prev => {
+      Object.values(prev).forEach(u => { try { URL.revokeObjectURL(u); } catch (e) {} });
+      return nextThumbs;
+    });
+    setColorStockMap(nextStock);
     setLoading(false);
   };
 
@@ -229,13 +253,24 @@ export default function StockLogScreen() {
             <button className={`btn ${selectedColor === '' ? 'btn-primary' : 'btn-secondary'} btn-sm`} onClick={() => setSelectedColor('')}>
               All Colors
             </button>
-            {availableColors.map(c => (
-              <button key={c} className={`btn ${selectedColor === c ? 'btn-primary' : 'btn-secondary'} btn-sm`} 
+            {availableColors.map(c => {
+              const matchedCodes = [...new Set(logs.filter(l => l.catalogCode?.toLowerCase().includes(modelQ.toLowerCase())).map(l => l.catalogCode?.toUpperCase()).filter(Boolean))];
+              const stockKey = matchedCodes.length === 1 ? `${matchedCodes[0]}::${c.toUpperCase()}` : null;
+              const qty = stockKey && colorStockMap[stockKey] !== undefined ? colorStockMap[stockKey] : null;
+              const isSelected = selectedColor === c;
+              return (
+              <button key={c} className={`btn ${isSelected ? 'btn-primary' : 'btn-secondary'} btn-sm`} 
                 onClick={() => setSelectedColor(c)} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <div style={{ width: 10, height: 10, borderRadius: '50%', background: dbColors.find(col => col.name === c)?.hex || '#ccc' }} />
-                {c}
+                <span>{c}</span>
+                {qty !== null && (
+                  <span style={{ fontSize: '0.72rem', fontWeight: 700, color: isSelected ? '#000' : (qty > 0 ? 'var(--green)' : 'var(--red)') }}>
+                    ({qty})
+                  </span>
+                )}
               </button>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -262,10 +297,20 @@ export default function StockLogScreen() {
                 <td><span className={`badge ${TYPE_COLORS[l.type]||'badge-gray'}`} style={{ display: 'inline-block', width: 130, textAlign: 'center' }}>{l.type?.replace(/_/g,' ').toUpperCase()}</span></td>
                 <td className="text-gold text-sm">{l.ref}</td>
                 <td>
-                  <div className="text-bold">{l.catalogCode}</div>
-                  <div className="text-muted text-xs" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    {hex && <div style={{ width: 8, height: 8, borderRadius: '50%', background: hex }} />}
-                    {l.colorName}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    {(() => {
+                      const tUrl = thumbMap[`${(l.catalogCode || '').toUpperCase()}::${(l.colorName || '').toUpperCase()}`];
+                      return tUrl ? (
+                        <img src={tUrl} alt="" style={{ width: 34, height: 44, objectFit: 'cover', borderRadius: 6, border: '1px solid var(--border)', flexShrink: 0 }} />
+                      ) : null;
+                    })()}
+                    <div>
+                      <div className="text-bold">{l.catalogCode}</div>
+                      <div className="text-muted text-xs" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        {hex && <div style={{ width: 8, height: 8, borderRadius: '50%', background: hex }} />}
+                        {l.colorName}
+                      </div>
+                    </div>
                   </div>
                 </td>
                 <td>
