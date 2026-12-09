@@ -13,6 +13,7 @@ export const CHANNEL_LABELS = {
   factoryInvoiceChatId: 'Factory Channel',
   syncChatId: 'Sync Channel',
   backupChatId: 'Backup Channel',
+  catalogStockChatId: 'Catalog Stock Channel',
 };
 
 export const ACTION_LABELS = {

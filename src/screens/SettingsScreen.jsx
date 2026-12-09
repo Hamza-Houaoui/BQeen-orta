@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { Settings2, Save, TestTube, Check, X, RefreshCw, Eye, EyeOff, Trash2, AlertTriangle } from 'lucide-react';
-import { getSettings, saveSettings, DEFAULT_SETTINGS } from '../core/store';
+import { Settings2, Save, TestTube, Check, X, RefreshCw, Eye, EyeOff, Trash2, AlertTriangle, Send } from 'lucide-react';
+import { getSettings, saveSettings, saveSetting, DEFAULT_SETTINGS } from '../core/store';
 import { db } from '../core/db';
 import { setDeviceId, setSyncEnabled } from '../core/deviceSync';
+import { pushCatalogStockNow } from '../core/catalogStockExporter';
 import { Logger } from '../core/logger';
 import { toast } from '../components/Toaster';
 import ErrorBoundary from '../components/ErrorBoundary';
@@ -18,6 +19,7 @@ const CHANNELS = [
   { key: 'casaChatId',           label: 'Casa Channel',           desc: 'Treasury transactions' },
   { key: 'backupChatId',         label: 'Backup Channel',         desc: 'Database backups' },
   { key: 'archiveChatId',        label: 'Archive Channel',        desc: 'Media archive (photos/videos)' },
+  { key: 'catalogStockChatId',   label: 'Catalog Stock Channel',  desc: 'WhatsApp catalog_stock.json sync' },
 ];
 
 export default function SettingsScreen() {
@@ -26,6 +28,7 @@ export default function SettingsScreen() {
   const [testing, setTesting] = useState({});
   const [testResults, setTestResults] = useState({});
   const [saving, setSaving] = useState(false);
+  const [pushingCatalog, setPushingCatalog] = useState(false);
   const [resetText, setResetText] = useState('');
   const [resetting, setResetting] = useState(false);
 
@@ -37,6 +40,24 @@ export default function SettingsScreen() {
   const set = (key, val) => setForm(p => ({ ...p, [key]: val }));
 
   const logoInputRef = React.useRef(null);
+
+  const handlePushCatalogStock = async () => {
+    setPushingCatalog(true);
+    try {
+      // Save current Bot Token & Catalog Stock Chat ID first so user doesn't have to click Save separately
+      if (form.botToken) await saveSetting('botToken', form.botToken);
+      if (form.catalogStockChatId) await saveSetting('catalogStockChatId', form.catalogStockChatId);
+      const res = await pushCatalogStockNow({ manual: true });
+      if (res.ok) {
+        toast.success(`catalog_stock.json pushed & pinned (${res.count} items, ${res.sizeKb}KB)`);
+      } else {
+        toast.error(res.error || res.reason || 'Push failed');
+      }
+    } catch (e) {
+      toast.error('Push failed: ' + e.message);
+    }
+    setPushingCatalog(false);
+  };
 
   const handleLogoUpload = (e) => {
     const file = e.target.files[0];
@@ -220,6 +241,18 @@ export default function SettingsScreen() {
                     {testing[key] ? <RefreshCw size={13} className="spin"/> : result?.ok ? <Check size={13}/> : result?.ok === false ? <X size={13}/> : <TestTube size={13}/>}
                     <span>{testing[key] ? '...' : result?.ok ? 'OK' : result?.ok === false ? 'Fail' : 'Test'}</span>
                   </button>
+                  {key === 'catalogStockChatId' && (
+                    <button
+                      className="btn btn-sm btn-primary"
+                      onClick={handlePushCatalogStock}
+                      disabled={pushingCatalog}
+                      title="Send & pin catalog_stock.json now"
+                      style={{ whiteSpace: 'nowrap' }}
+                    >
+                      {pushingCatalog ? <RefreshCw size={13} className="spin"/> : <Send size={13}/>}
+                      <span>{pushingCatalog ? 'Pushing...' : 'Push Now'}</span>
+                    </button>
+                  )}
                   {result?.title && <span className="text-xs text-green">{result.title}</span>}
                   {result?.error && <span className="text-xs text-red">{result.error}</span>}
                 </div>

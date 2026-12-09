@@ -25,6 +25,7 @@ export const DEFAULT_SETTINGS = {
   factoryInvoiceChatId: '',
   casaChatId: '',
   backupChatId: '',
+  catalogStockChatId: '',
   telegramAutoMode: false,
   // Device & Sync
   deviceId: 1,

@@ -117,11 +117,20 @@ setInterval(() => {
     }
 }, FORCE_MS);
 
+const triggerCatalogExport = () => {
+    if (window.isPulling) return;
+    import('./catalogStockExporter')
+        .then(({ triggerCatalogStockExport }) => triggerCatalogStockExport())
+        .catch(() => {});
+};
+
+const catalogStockTables = new Set(['catalog', 'modelColors', 'sizeSeries', 'colors']);
 const tablesToSync = ['factories','factoryInvoices','colors','sizeSeries','catalog','modelColors','customers','orders','transactions','stockLog'];
 tablesToSync.forEach(tableName => {
     if (db[tableName]) {
-        db[tableName].hook('creating', (key) => { markDirty(tableName, key); triggerAutoPush(); });
-        db[tableName].hook('updating', (mods, primKey) => { markDirty(tableName, primKey); triggerAutoPush(); });
-        db[tableName].hook('deleting', (key) => { markDirty(tableName, key); triggerAutoPush(); });
+        const isCatalogTable = catalogStockTables.has(tableName);
+        db[tableName].hook('creating', (key) => { markDirty(tableName, key); triggerAutoPush(); if (isCatalogTable) triggerCatalogExport(); });
+        db[tableName].hook('updating', (mods, primKey) => { markDirty(tableName, primKey); triggerAutoPush(); if (isCatalogTable) triggerCatalogExport(); });
+        db[tableName].hook('deleting', (key) => { markDirty(tableName, key); triggerAutoPush(); if (isCatalogTable) triggerCatalogExport(); });
     }
 });
