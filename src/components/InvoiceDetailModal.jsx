@@ -2,11 +2,12 @@ import { isWatcherDevice, maskPhone } from '../core/deviceSync';
 import { getSettings } from '../core/store';
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FileText, RotateCcw, AlertTriangle, Check } from 'lucide-react';
+import { FileText, RotateCcw, AlertTriangle, Check, MessageCircle } from 'lucide-react';
 import db from '../core/db';
 import { toast } from '../components/Toaster';
 import { Logger } from '../core/logger';
 import { onStockChanged } from '../core/telegramPublisher';
+import { shareOrderWhatsApp, shareOrderPdf } from '../core/invoiceShare';
 import { formatOrderMessage, formatPaymentMessage , formatCasaTransaction } from '../toolbox/telegramFormatter';
 import { EventBus, EVENTS } from '../toolbox/eventBus';
 
@@ -81,6 +82,7 @@ export default function InvoiceDetailModal({ order, onClose, onRefresh }) {
   const [showPayModal, setShowPayModal] = useState(false);
   const [payAmount, setPayAmount] = useState('');
   const [showReturnConfirm, setShowReturnConfirm] = useState(false);
+  const [paidShareOrder, setPaidShareOrder] = useState(null);
 
   useEffect(() => {
     const loadAssets = async () => {
@@ -339,12 +341,13 @@ export default function InvoiceDetailModal({ order, onClose, onRefresh }) {
         });
       } catch(tgErr) { Logger.warn('invoices', 'payBalance', `Telegram queue error: ${tgErr.message}`); }
 
+      const updatedOrder = await db.orders.get(order.id);
       toast.success(`Payment of $${amt.toFixed(2)} recorded on invoice ${order.number}`);
       Logger.info('invoices', 'payBalance', `Paid balance $${amt}`, { id: order.id });
       EventBus.emit(EVENTS.TREASURY_CHANGED, { room: 'invoices', ref: order.number });
       setShowPayModal(false);
-      onClose();
       if (onRefresh) onRefresh();
+      setPaidShareOrder(updatedOrder || { ...order, type: 'paid', paidAmount: newPaid });
     } catch (e) {
       toast.error(e.message);
     }
@@ -578,6 +581,40 @@ export default function InvoiceDetailModal({ order, onClose, onRefresh }) {
             <div className="modal-actions" style={{ marginTop: 20 }}>
               <button className="btn btn-secondary" onClick={() => setShowPayModal(false)}>Cancel</button>
               <button className="btn btn-primary" onClick={handlePayBalance}>Confirm Payment</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {paidShareOrder && (
+        <div className="modal-overlay" style={{ zIndex: 1150 }} onClick={() => { setPaidShareOrder(null); onClose(); }}>
+          <div className="modal-box" style={{ maxWidth: 420 }} onClick={e => e.stopPropagation()}>
+            <div className="modal-title">Payment Recorded — #{paidShareOrder.number}</div>
+            <div className="text-muted text-sm" style={{ marginBottom: 18 }}>
+              Send updated invoice to {paidShareOrder.customerName || 'customer'}?
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <button
+                className="btn btn-success"
+                style={{ justifyContent: 'center', padding: '10px 14px' }}
+                onClick={() => { shareOrderWhatsApp(paidShareOrder); setPaidShareOrder(null); onClose(); }}
+              >
+                <MessageCircle size={16}/> WhatsApp Text
+              </button>
+              <button
+                className="btn btn-primary"
+                style={{ justifyContent: 'center', padding: '10px 14px' }}
+                onClick={() => { shareOrderPdf(paidShareOrder); setPaidShareOrder(null); onClose(); }}
+              >
+                <FileText size={16}/> PDF Print / Share
+              </button>
+              <button
+                className="btn btn-secondary"
+                style={{ justifyContent: 'center' }}
+                onClick={() => { setPaidShareOrder(null); onClose(); }}
+              >
+                Close
+              </button>
             </div>
           </div>
         </div>

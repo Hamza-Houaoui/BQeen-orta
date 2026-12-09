@@ -1,6 +1,6 @@
 import { isWatcherDevice, maskPhone } from '../core/deviceSync';
 import { getSettings } from '../core/store';
-import { buildInvoicePdf } from '../core/invoicePdf';
+import { shareOrderWhatsApp, shareOrderPdf } from '../core/invoiceShare';
 import { formatCasaTransaction, formatDepositPaidMessage, formatReturnMessage, escapeHtml } from '../toolbox/telegramFormatter';
 import { EventBus, EVENTS } from '../toolbox/eventBus';
 import React, { useState, useEffect } from 'react';
@@ -99,6 +99,7 @@ export default function HistoryScreen() {
   const [showPayModal, setShowPayModal] = useState(false);
   const [payAmount, setPayAmount] = useState('');
   const [payingOrder, setPayingOrder] = useState(null);
+  const [paidShareOrder, setPaidShareOrder] = useState(null);
   const [returnConfirmModal, setReturnConfirmModal] = useState(null);
 
   useEffect(() => { load(); }, []);
@@ -200,84 +201,7 @@ export default function HistoryScreen() {
     toast.success(`FACTURES report sent (${chunks.length} message${chunks.length > 1 ? 's' : ''})`);
   };
 
-  const handleWhatsApp = (order) => {
-  const generateInvoiceText = (order) => {
-    const EMOJI_CLIPBOARD = '\uD83D\uDCCB';
-    const EMOJI_USER = '\uD83D\uDC64';
-    const EMOJI_PHONE = '\uD83D\uDCDE';
-    const EMOJI_RECEIPT = '\uD83E\uDDFE';
-    const EMOJI_CALENDAR = '\uD83D\uDCC5';
-    const EMOJI_DOT = '\u25AB\uFE0F';
-    const EMOJI_MONEY = '\uD83D\uDCB0';
-    
-    // Use CRLF (\r\n) for WhatsApp newlines so encodeURIComponent converts it to %0D%0A
-    const nl = '\r\n';
-    
-    
-    let orderTypeStr = (order.type || '').toUpperCase();
-    const customerName = order.customerName || 'Walk-in';
-    const customerPhone = order.customerPhone || '';
-    const invoiceNum = order.number || 'INVOICE';
-    const invoiceDate = new Date(order.date).toLocaleString('en-GB');
-    const items = order.items || [];
-    const discount = order.discount || 0;
-    const depositAmount = order.paidAmount || 0;
-    const finalTotal = order.totalPrice || 0;
-    const subtotal = items.reduce((s, i) => s + (i.totalQty * (i.unitPrice || 0)), 0);
-    const note = order.note || '';
-    
-
-    let text = `${EMOJI_CLIPBOARD} ${orderTypeStr}${nl}`;
-    text += `━━━━━━━━━━━━━━━━━━━━━${nl}`;
-    text += `${EMOJI_USER} ${customerName}${nl}`;
-    if (customerPhone) text += `${EMOJI_PHONE} ${customerPhone}${nl}`;
-    text += `---------------------------------------${nl}`;
-    text += `${EMOJI_RECEIPT} ${invoiceNum}${nl}`;
-    text += `${EMOJI_CALENDAR} ${invoiceDate}${nl}`;
-    text += `--------------------------------------${nl}`;
-    
-    items.forEach(item => {
-      const price = parseFloat(item.unitPrice || 0).toFixed(2);
-      const gross = item.totalQty * parseFloat(item.unitPrice || 0);
-      const itemDisc = parseFloat(item.discount) || 0;
-      const lineTotal = (item.totalPrice != null ? item.totalPrice : Math.max(0, gross - itemDisc)).toFixed(2);
-      if (itemDisc > 0) {
-        text += `${EMOJI_DOT} ${item.catalogCode} | ${item.colorName || item.colorCode} | ${price} × ${item.totalQty} pcs = ${gross.toFixed(2)} (-${itemDisc.toFixed(2)} disc) = ${lineTotal}${nl}`;
-      } else {
-        text += `${EMOJI_DOT} ${item.catalogCode} | ${item.colorName || item.colorCode} | ${price} × ${item.totalQty} pcs = ${lineTotal}${nl}`;
-      }
-    });
-    
-    text += `--------------------------------------${nl}`;
-    
-    
-    if (parseFloat(discount) > 0) {
-      text += `- Discount: ${parseFloat(discount).toFixed(2)}${nl}`;
-    }
-    
-    text += `${nl}${EMOJI_MONEY} *${finalTotal.toFixed(2)}*${nl}${nl}`;
-    
-    if (orderTypeStr === 'DEPOSIT') {
-       text += `Deposit: ${parseFloat(depositAmount).toFixed(2)}${nl}`;
-    } else if (orderTypeStr === 'PAID') {
-       text += `Paid: ${finalTotal.toFixed(2)}${nl}`;
-    }
-    
-    if (note) {
-      text += `Notes: ${note}${nl}`;
-    }
-    
-    text += `____________________________${nl}`;
-    text += `_Returns and exchanges are accepted within 2 weeks of the invoice date. Return shipping costs are covered by the customer, except for manufacturing defects._${nl}`;
-    return text;
-  };
-    const text = generateInvoiceText(order);
-    const phone = (order.customerPhone || '').replace(/\D/g, '');
-    let url = `https://wa.me/`;
-    if (phone) url += `${phone}`;
-    url += `?text=${encodeURIComponent(text)}`;
-    window.open(url, '_blank');
-  };
+  const handleWhatsApp = (order) => shareOrderWhatsApp(order);
 
   const load = async () => {
     setLoading(true);
@@ -564,63 +488,18 @@ export default function HistoryScreen() {
         });
       } catch (tgErr) { Logger.warn('invoices', 'handlePayBalance', `Telegram error: ${tgErr.message}`); }
 
+      const updatedOrder = await db.orders.get(payingOrder.id);
       toast.success('Payment recorded');
       EventBus.emit(EVENTS.TREASURY_CHANGED, { room: 'invoices', ref: payingOrder.number });
       setShowPayModal(false);
       setSelectedOrder(null);
+      setPaidShareOrder(updatedOrder || { ...payingOrder, type: 'paid', paidAmount: newPaid });
       load();
     } catch (e) {
       toast.error(e.message);
     }
   };
-  const handlePDF = async (order) => {
-    try {
-      const settings = await getSettings();
-      let customer = null;
-      if (order.customerId) {
-        customer = await db.customers.get(order.customerId);
-      }
-      if (!customer) customer = { name: order.customerName, phone: order.customerPhone };
-      const doc = await buildInvoicePdf({
-        settings,
-        items: order.items || [],
-        customer,
-        orderType: order.type,
-        discount: order.discount || 0,
-        depositAmount: order.depositAmount || 0,
-        note: order.note || order.notes || '',
-        invoiceNo: order.number || '',
-        when: order.date || Date.now(),
-      });
-
-      const pdfBase64 = doc.output('datauristring').split(',')[1];
-      const fileName = `Invoice_${(order.customerName || 'Walk-in').replace(/\s+/g, '_')}_${Date.now()}.pdf`;
-
-      const savedFile = await Filesystem.writeFile({
-        path: fileName,
-        data: pdfBase64,
-        directory: Directory.Cache
-      });
-
-      try {
-        await Share.share({
-          title: 'Invoice',
-          url: savedFile.uri,
-          dialogTitle: 'Share Invoice'
-        });
-      } catch (shareErr) {
-        const blobUrl = URL.createObjectURL(new Blob([doc.output('blob')], { type: 'application/pdf' }));
-        const a = document.createElement('a');
-        a.href = blobUrl;
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-      }
-    } catch (e) {
-      toast.error('Failed to generate PDF: ' + e.message);
-    }
-  };
+  const handlePDF = (order) => shareOrderPdf(order);
 
   const OrderCard = ({ order }) => {
 
@@ -799,6 +678,40 @@ export default function HistoryScreen() {
             <div className="modal-actions" style={{ marginTop: 20 }}>
               <button className="btn btn-secondary" onClick={() => setShowPayModal(false)}>Cancel</button>
               <button className="btn btn-primary" onClick={handlePayBalance}>Confirm Payment</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {paidShareOrder && (
+        <div className="modal-overlay" onClick={() => setPaidShareOrder(null)}>
+          <div className="modal-box" style={{ maxWidth: 420 }} onClick={e => e.stopPropagation()}>
+            <div className="modal-title">Payment Recorded — #{paidShareOrder.number}</div>
+            <div className="text-muted text-sm" style={{ marginBottom: 18 }}>
+              Send updated invoice to {paidShareOrder.customerName || 'customer'}?
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <button
+                className="btn btn-success"
+                style={{ justifyContent: 'center', padding: '10px 14px' }}
+                onClick={() => { handleWhatsApp(paidShareOrder); setPaidShareOrder(null); }}
+              >
+                <MessageCircle size={16}/> WhatsApp Text
+              </button>
+              <button
+                className="btn btn-primary"
+                style={{ justifyContent: 'center', padding: '10px 14px' }}
+                onClick={() => { handlePDF(paidShareOrder); setPaidShareOrder(null); }}
+              >
+                <FileText size={16}/> PDF Print / Share
+              </button>
+              <button
+                className="btn btn-secondary"
+                style={{ justifyContent: 'center' }}
+                onClick={() => setPaidShareOrder(null)}
+              >
+                Close
+              </button>
             </div>
           </div>
         </div>
